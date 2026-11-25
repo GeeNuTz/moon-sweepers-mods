@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "1.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "1.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -54,9 +54,12 @@ namespace Shipwright
                     Log.LogError("MoonPrototypeModels.Vehicle(int, Transform) not found — mod inactive");
                     return;
                 }
-                var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
-                harmony.Patch(target, prefix: prefix);
-                Log.LogInfo($"Shipwright 1.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                // Postfix, not prefix: the vanilla model is built first and its exact
+                // transform (position, rotation, scale) is copied onto ours. Guessing
+                // those made the first build float and stand on end.
+                var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
+                harmony.Patch(target, postfix: postfix);
+                Log.LogInfo($"Shipwright 1.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -114,26 +117,45 @@ namespace Shipwright
             return _target;
         }
 
-        // Harmony prefix: true = run the original, false = use __result.
-        public static bool Prefix(MoonPrototypeModels __instance, int index, Transform parent, ref GameObject __result)
+        // Harmony postfix: vanilla model exists, copy its placement, swap the mesh.
+        public static void Postfix(MoonPrototypeModels __instance, int index, Transform parent, ref GameObject __result)
         {
+            if (!_resolved) { _resolved = true; ResolveTarget(); }
+            if (_target < 0 || index != _target) return;
+            if (string.Equals(Settings.Mode, "off", StringComparison.OrdinalIgnoreCase)) return;
+
             try
             {
-                if (!_resolved) { _resolved = true; ResolveTarget(); }
-                if (_target < 0 || index != _target) return true;
-                if (string.Equals(Settings.Mode, "off", StringComparison.OrdinalIgnoreCase)) return true;
+                var vanilla = __result;
+                var lpos = Vector3.zero;
+                var lrot = Quaternion.identity;
+                var lscale = Vector3.one;
+                if (vanilla != null)
+                {
+                    var vt = vanilla.transform;
+                    lpos = vt.localPosition;
+                    lrot = vt.localRotation;
+                    lscale = vt.localScale;
+                    ShipwrightPlugin.L.LogInfo($"vanilla model [{_target}] pos={lpos} rot={lrot.eulerAngles} scale={lscale} children={vt.childCount}");
+                }
 
-                __result = string.Equals(Settings.Mode, "bike", StringComparison.OrdinalIgnoreCase)
+                var built = string.Equals(Settings.Mode, "bike", StringComparison.OrdinalIgnoreCase)
                     ? BuildBike(__instance, parent)
                     : BuildHoverboard(__instance, parent);
 
+                var t = built.transform;
+                t.SetParent(parent, false);
+                t.localPosition = lpos;
+                t.localRotation = lrot;
+                t.localScale = lscale;
+
+                if (vanilla != null) UnityEngine.Object.Destroy(vanilla);
+                __result = built;
                 ShipwrightPlugin.L.LogInfo($"replaced model for kind {index} with '{Settings.Mode}'");
-                return false;
             }
             catch (Exception e)
             {
-                ShipwrightPlugin.L.LogError("model build failed, falling back to vanilla: " + e);
-                return true;
+                ShipwrightPlugin.L.LogError("model build failed, keeping vanilla: " + e);
             }
         }
 
