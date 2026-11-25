@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "3.3.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "3.4.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -39,6 +39,7 @@ namespace Shipwright
         private static ConfigEntry<float> _targetKmh;
         private static ConfigEntry<float> _kmhPerUnit;
         private static ConfigEntry<float> _footprint;
+        private static ConfigEntry<bool> _useObj;
 
         public override void Load()
         {
@@ -69,6 +70,9 @@ namespace Shipwright
             _footprint = Config.Bind("Ride", "FootprintScale", 0.55f,
                 "Body size as a fraction of the base vehicle's bounding box. The Ride-on sweeper is 3.4 m long, so 1.0 is absurdly big.");
             Settings.Footprint = _footprint.Value;
+            _useObj = Config.Bind("Model", "UseObjModel", false,
+                "Try the OBJ body through Moon Framework's AttachModel. Off: the framework rejects this mesh with ArgumentOutOfRangeException.");
+            Settings.UseObj = _useObj.Value;
 
             // Log the catalogue up front so the config can name a vehicle we actually have.
             VehicleModelPatch.DumpCatalogue();
@@ -89,7 +93,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 3.3.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 3.4.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -110,6 +114,7 @@ namespace Shipwright
         public static float TargetKmh = 70f;
         public static float KmhPerUnit = 0.82f;
         public static float Footprint = 0.55f;
+        public static bool UseObj = false;
     }
 
     /// <summary>Tiny vertical idle so the parked model reads as floating.</summary>
@@ -482,22 +487,6 @@ namespace Shipwright
                     catch (Exception e) { ShipwrightPlugin.L.LogWarning("bounds failed: " + e.Message); }
                 }
 
-                // The vanilla model also carries colliders; with its renderers hidden they
-                // are an invisible box the player walks into. Disable them on the model
-                // (the vehicle's own colliders live on its root, not on the model).
-                if (Settings.NoClean && vanilla != null)
-                {
-                    int cols = 0;
-                    foreach (var c in vanilla.GetComponentsInChildren(Il2CppType.Of<Collider>(), true))
-                    {
-                        var cc = c.TryCast<Collider>();
-                        if (cc == null) continue;
-                        cc.enabled = false;
-                        cols++;
-                    }
-                    ShipwrightPlugin.L.LogInfo($"model colliders disabled: {cols}");
-                }
-
                 // Hide the vanilla renderers FIRST: once our body is a child of this
                 // object, GetComponentsInChildren would find ours too and switch them off.
                 int hidden = 0;
@@ -522,7 +511,7 @@ namespace Shipwright
                     var obj = AssetPath("hovercraft.obj");
                     var mf = Type.GetType("MoonFramework.Moon, MoonFramework");
                     var attach = mf?.GetMethod("AttachModel");
-                    if (attach != null && System.IO.File.Exists(obj))
+                    if (attach != null && Settings.UseObj && System.IO.File.Exists(obj))
                     {
                         built = attach.Invoke(null, new object[] { host, obj, new string[0] }) as GameObject;
                         if (built != null)
@@ -532,6 +521,7 @@ namespace Shipwright
                         }
                     }
                     else if (attach == null) ShipwrightPlugin.L.LogInfo("MoonFramework not present — using primitive body");
+                    else ShipwrightPlugin.L.LogInfo("OBJ body disabled (Model.UseObjModel=false) — using primitive body");
                 }
                 catch (Exception e)
                 {
