@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "2.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "2.2.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -89,7 +89,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 2.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 2.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -121,6 +121,10 @@ namespace Shipwright
         public Transform ExhaustA;
         public Transform ExhaustB;
         public Transform[] Pads;
+        public Transform PadPlumeA;
+        public Transform PadPlumeB;
+        private Rigidbody _rb;
+        private bool _rbSearched;
 
         private float _phase;
         private float _scrollAcc;
@@ -170,6 +174,41 @@ namespace Shipwright
             catch { }
         }
 
+        /// <summary>Altitude hold: the vehicle itself is flown, not just its model.</summary>
+        private void FixedUpdate()
+        {
+            if (!_rbSearched)
+            {
+                _rbSearched = true;
+                _rb = GetComponentInParent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                ShipwrightPlugin.L.LogInfo(_rb != null ? "flight: vehicle rigidbody found" : "flight: no rigidbody, staying grounded");
+            }
+            if (_rb == null) return;
+
+            float dist = float.PositiveInfinity;
+            try
+            {
+                var origin = transform.position + Vector3.up * 0.25f;
+                var hits = Physics.RaycastAll(origin, Vector3.down, 30f);
+                foreach (var h in hits)
+                {
+                    var col = h.collider;
+                    if (col == null) continue;
+                    var ct = col.transform;
+                    if (ct == null || ct.IsChildOf(transform.root)) continue;
+                    if (h.distance < dist) dist = h.distance;
+                }
+            }
+            catch { }
+            if (float.IsPositiveInfinity(dist)) return;
+
+            float target = Mathf.Max(0.35f, Settings.Lift + 0.35f);
+            float error = target - dist;
+            var v = _rb.linearVelocity;
+            float vy = Mathf.Clamp(error * 2.5f, -5f, 5f);
+            _rb.linearVelocity = new Vector3(v.x, vy, v.z);
+        }
+
         private void Update()
         {
             _phase += Time.deltaTime * 2.1f;
@@ -189,7 +228,7 @@ namespace Shipwright
                     {
                         int notches = (int)Mathf.Sign(_scrollAcc);
                         _scrollAcc = 0f;
-                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.04f, -0.10f, 0.35f);
+                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.25f, 0f, 5f);
                         BaseY = Settings.Lift;
                         _fitted = true;                 // manual wins; stop auto-fitting
                         ShipwrightPlugin.L.LogInfo($"hover height {Settings.Lift:F2} m (manual)");
@@ -197,8 +236,6 @@ namespace Shipwright
                 }
             }
             catch { }
-
-            AutoFit();
 
             var p = transform.localPosition;
             transform.localPosition = new Vector3(p.x, BaseY + Mathf.Sin(_phase) * 0.025f, p.z);
@@ -239,6 +276,21 @@ namespace Shipwright
 
             if (ExhaustA != null) { ExhaustA.gameObject.SetActive(speed > 0.4f); ExhaustA.localScale = wanted; }
             if (ExhaustB != null) { ExhaustB.gameObject.SetActive(speed > 0.4f); ExhaustB.localScale = wanted; }
+
+            // Pad thrusters: the higher it flies, the longer the plume.
+            float liftT = Mathf.Clamp01(Settings.Lift / 3f);
+            if (PadPlumeA != null)
+            {
+                float ys = 0.14f + liftT * 0.55f;
+                PadPlumeA.localScale = new Vector3(0.24f, ys, 0.24f);
+                PadPlumeA.localPosition = new Vector3(PadPlumeA.localPosition.x, -0.16f - ys * 0.5f, PadPlumeA.localPosition.z);
+            }
+            if (PadPlumeB != null)
+            {
+                float ys2 = 0.14f + liftT * 0.55f;
+                PadPlumeB.localScale = new Vector3(0.24f, ys2, 0.24f);
+                PadPlumeB.localPosition = new Vector3(PadPlumeB.localPosition.x, -0.16f - ys2 * 0.5f, PadPlumeB.localPosition.z);
+            }
         }
     }
 
@@ -381,8 +433,28 @@ namespace Shipwright
                     sz = Mathf.Clamp(vanillaSize.z * Settings.Footprint / 2.00f, 0.4f, 1.6f);
                 }
                 t.localScale = new Vector3(sx, 1f, sz);
-                // Deck top (0.045 * 1) sits on the vehicle's base plate.
-                t.localPosition = new Vector3(0f, vanillaBase + Settings.Lift + 0.05f, 0f);
+
+                // Seat goes under the rider: measure him in vehicle space and offset our
+                // root so the seat, not the middle of the deck, is where he stands.
+                float seatZ = -0.52f * sz;
+                Vector3 localPos = new Vector3(0f, vanillaBase + 0.05f, 0f);
+                try
+                {
+                    var vis = UnityEngine.Object.FindObjectsOfType(Il2CppType.Of<MoonPlayerVisual>());
+                    if (vis != null && vis.Length > 0)
+                    {
+                        var pv = vis[0].TryCast<MoonPlayerVisual>();
+                        if (pv != null)
+                        {
+                            var lp = host.InverseTransformPoint(pv.transform.position);
+                            localPos.x = lp.x;
+                            localPos.z = lp.z - seatZ;
+                            ShipwrightPlugin.L.LogInfo($"seat aligned: rider=({lp.x:F2}, {lp.z:F2}) offset=({localPos.x:F2}, {localPos.z:F2})");
+                        }
+                    }
+                }
+                catch { }
+                t.localPosition = localPos;
                 ShipwrightPlugin.L.LogInfo($"body scaled to vehicle: x{sx:F2} z{sz:F2}, deck y={t.localPosition.y:F2}");
 
                 int shown = 0;
@@ -431,7 +503,9 @@ namespace Shipwright
                             if (child != null && child.name == "SkirtGlow") pads.Add(child);
                         }
                         bob.Pads = pads.ToArray();
-                        ShipwrightPlugin.L.LogInfo($"hover pads found: {pads.Count}");
+                        bob.PadPlumeA = t.Find("PadPlumeA");
+                        bob.PadPlumeB = t.Find("PadPlumeB");
+                        ShipwrightPlugin.L.LogInfo($"hover pads found: {pads.Count}, pad plumes {(bob.PadPlumeA != null && bob.PadPlumeB != null ? "wired" : "missing")}");
                     }
                 }
 
@@ -536,6 +610,10 @@ namespace Shipwright
             {
                 Part(root.transform, "Skirt", PrimitiveType.Cylinder, new Vector3(0f, -0.12f, z), new Vector3(0.44f, 0.02f, 0.44f), dark);
                 Part(root.transform, "SkirtGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.145f, z), new Vector3(0.34f, 0.006f, 0.34f), cyan);
+                // Thruster plume hanging under each pad.
+                var plume = Part(root.transform, z < 0 ? "PadPlumeA" : "PadPlumeB", PrimitiveType.Cylinder,
+                    new Vector3(0f, -0.30f, z), new Vector3(0.26f, 0.16f, 0.26f), cyan);
+                plume.name = z < 0 ? "PadPlumeA" : "PadPlumeB";
             }
 
             // Seat, like the game's ride-on.
