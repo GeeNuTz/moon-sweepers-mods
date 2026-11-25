@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "3.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "3.2.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -89,7 +89,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 3.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 3.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -499,7 +499,7 @@ namespace Shipwright
                 _pendingHost = null;
                 try
                 {
-                    var obj = System.IO.Path.Combine(Paths.PluginPath, "Shipwright", "hovercraft.obj");
+                    var obj = AssetPath("hovercraft.obj");
                     var mf = Type.GetType("MoonFramework.Moon, MoonFramework");
                     var attach = mf?.GetMethod("AttachModel");
                     if (attach != null && System.IO.File.Exists(obj))
@@ -612,6 +612,22 @@ namespace Shipwright
 
         // ---------------------------------------------------------------- material helper
         private static readonly Dictionary<string, Material> _gameMats = new();
+        /// <summary>The OBJ lives beside the DLL, which may be in plugins/ or in hot/.</summary>
+        internal static string AssetPath(string file)
+        {
+            var candidates = new[]
+            {
+                System.IO.Path.Combine(Paths.PluginPath, "Shipwright", file),
+                System.IO.Path.Combine(Paths.PluginPath, "..", "hot", "Shipwright", file),
+                System.IO.Path.Combine(Paths.ConfigPath, "..", "hot", "Shipwright", file),
+            };
+            foreach (var c in candidates)
+            {
+                try { if (System.IO.File.Exists(c)) return System.IO.Path.GetFullPath(c); } catch { }
+            }
+            return candidates[0];
+        }
+
         private static Transform _pendingHost;
         private static GameObject _pendingFallback;
         private static float _nextAttach;
@@ -630,7 +646,7 @@ namespace Shipwright
                 if (!ready) return;
 
                 var attach = mf.GetMethod("AttachModel");
-                var obj = System.IO.Path.Combine(Paths.PluginPath, "Shipwright", "hovercraft.obj");
+                var obj = AssetPath("hovercraft.obj");
                 var built = attach?.Invoke(null, new object[] { _pendingHost, obj, null }) as GameObject;
                 if (built == null) { ShipwrightPlugin.L.LogWarning("deferred attach returned null"); return; }
 

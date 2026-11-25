@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
-# Installs the Shipwright plugin into Moon Sweepers' BepInEx plugin folder.
-# Reversible: uninstall = `rm -rf "<game>/BepInEx/plugins/Shipwright"`.
+# Installs Shipwright. Prefers BepInEx/hot/ (LunarLink hot reload); falls back to plugins/.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GAME="${GAME_DIR:-$HOME/.local/share/Steam/steamapps/common/Moon Sweepers}"
 DLL="$HERE/bin/Release/Shipwright.dll"
-
 [ -d "$GAME/BepInEx" ] || { echo "no BepInEx in: $GAME"; exit 1; }
-[ -f "$DLL" ] || { echo "not built: $DLL"; echo "run: ../sdk/dotnet build -c Release"; exit 1; }
+[ -f "$DLL" ] || { echo "not built: $DLL"; exit 1; }
 
-DEST="$GAME/BepInEx/plugins/Shipwright"
+if [ -d "$GAME/BepInEx/hot" ]; then
+  DEST="$GAME/BepInEx/hot/Shipwright"
+  rm -rf "$GAME/BepInEx/plugins/Shipwright"
+else
+  DEST="$GAME/BepInEx/plugins/Shipwright"
+fi
 mkdir -p "$DEST"
-rm -f "$DEST"/Shipwright.dll "$DEST"/Shipwright.pdb
 cp "$DLL" "$DEST/Shipwright.dll"
 for a in "$HERE"/assets/hovercraft.obj "$HERE"/assets/hovercraft.mtl; do [ -f "$a" ] && cp "$a" "$DEST/"; done
-
-echo "installed: $DEST/Shipwright.dll"
-echo "log:       $GAME/BepInEx/LogOutput.log"
-echo "remove:    rm -rf '$DEST'"
+echo "installed: $DEST"
