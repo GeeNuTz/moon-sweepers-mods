@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "3.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "3.3.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -89,7 +89,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 3.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 3.3.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -216,6 +216,26 @@ namespace Shipwright
                 ShipwrightPlugin.L.LogInfo(_rb != null ? "flight: vehicle rigidbody found" : "flight: no rigidbody, staying grounded");
             }
             if (_rb == null) return;
+
+            // Parked craft must stay parked: no thrust and no altitude hold unless a
+            // driver is in it, otherwise it copies the player's movement from afar.
+            bool driven = false;
+            try
+            {
+                var proto = GetComponentInParent(Il2CppType.Of<MoonPrototypeVehicle>()).TryCast<MoonPrototypeVehicle>();
+                if (proto != null) driven = proto.IsDriven;
+            }
+            catch { }
+
+            if (!driven)
+            {
+                if (Time.time >= _nextAltLog)
+                {
+                    _nextAltLog = Time.time + 5f;
+                    ShipwrightPlugin.L.LogInfo("parked: altitude hold and thrust idle");
+                }
+                return;
+            }
 
             float dist = float.PositiveInfinity;
             try
@@ -504,7 +524,7 @@ namespace Shipwright
                     var attach = mf?.GetMethod("AttachModel");
                     if (attach != null && System.IO.File.Exists(obj))
                     {
-                        built = attach.Invoke(null, new object[] { host, obj, null }) as GameObject;
+                        built = attach.Invoke(null, new object[] { host, obj, new string[0] }) as GameObject;
                         if (built != null)
                         {
                             built.name = "Hovercraft";
@@ -647,7 +667,7 @@ namespace Shipwright
 
                 var attach = mf.GetMethod("AttachModel");
                 var obj = AssetPath("hovercraft.obj");
-                var built = attach?.Invoke(null, new object[] { _pendingHost, obj, null }) as GameObject;
+                var built = attach?.Invoke(null, new object[] { _pendingHost, obj, new string[0] }) as GameObject;
                 if (built == null) { ShipwrightPlugin.L.LogWarning("deferred attach returned null"); return; }
 
                 built.name = "Hovercraft";
