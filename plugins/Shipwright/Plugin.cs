@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "2.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "2.3.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -89,7 +89,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 2.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 2.3.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -446,7 +446,10 @@ namespace Shipwright
                         var pv = vis[0].TryCast<MoonPlayerVisual>();
                         if (pv != null)
                         {
-                            var lp = host.InverseTransformPoint(pv.transform.position);
+                            // Direction from the model origin, not an absolute point in local
+                            // space: InverseTransformPoint returned the player's world-scale
+                            // coordinates (~1995) and threw the body two kilometres away.
+                            var lp = host.InverseTransformDirection(pv.transform.position - host.position);
                             localPos.x = lp.x;
                             localPos.z = lp.z - seatZ;
                             ShipwrightPlugin.L.LogInfo($"seat aligned: rider=({lp.x:F2}, {lp.z:F2}) offset=({localPos.x:F2}, {localPos.z:F2})");
@@ -589,70 +592,56 @@ namespace Shipwright
             root.transform.SetParent(parent, false);
 
             var shell = GameMat("shell", new Color(0.86f, 0.87f, 0.90f));
-            var dark  = GameMat("dark",  new Color(0.12f, 0.13f, 0.16f));
-            var orange = GameMat("orange", new Color(1.00f, 0.55f, 0.10f));
+            var dark  = GameMat("dark",  new Color(0.10f, 0.10f, 0.12f));
             var metal = GameMat("metal", new Color(0.72f, 0.74f, 0.78f));
             var cyan  = GameMat("cyan",  new Color(0.10f, 0.85f, 1.00f));
             var glass = GameMat("glass", new Color(0.55f, 0.85f, 0.95f));
 
-            // Hull: the same shell colour the game uses on its machines.
-            Part(root.transform, "Hull", PrimitiveType.Cube, new Vector3(0f, 0f, 0f), new Vector3(0.78f, 0.16f, 2.00f), shell);
-            Part(root.transform, "HullTop", PrimitiveType.Cube, new Vector3(0f, 0.12f, -0.10f), new Vector3(0.66f, 0.08f, 1.30f), dark);
-            Part(root.transform, "Nose", PrimitiveType.Cube, new Vector3(0f, 0.02f, 1.00f), new Vector3(0.62f, 0.12f, 0.30f), orange);
-            Part(root.transform, "Tail", PrimitiveType.Cube, new Vector3(0f, 0.02f, -1.00f), new Vector3(0.66f, 0.12f, 0.24f), orange);
-            Part(root.transform, "RailL", PrimitiveType.Cube, new Vector3(-0.36f, 0.10f, 0f), new Vector3(0.05f, 0.05f, 1.90f), metal);
-            Part(root.transform, "RailR", PrimitiveType.Cube, new Vector3(0.36f, 0.10f, 0f), new Vector3(0.05f, 0.05f, 1.90f), metal);
-            Part(root.transform, "StripeL", PrimitiveType.Cube, new Vector3(-0.30f, 0.09f, 0f), new Vector3(0.04f, 0.02f, 1.85f), cyan);
-            Part(root.transform, "StripeR", PrimitiveType.Cube, new Vector3(0.30f, 0.09f, 0f), new Vector3(0.04f, 0.02f, 1.85f), cyan);
+            // Deck: long, dark, with rounded ends (cylinders read smoother than boxes).
+            Part(root.transform, "Deck", PrimitiveType.Cube, new Vector3(0f, 0f, 0f), new Vector3(0.62f, 0.10f, 1.70f), dark);
+            var noseCap = Part(root.transform, "DeckNose", PrimitiveType.Cylinder, new Vector3(0f, 0f, 0.85f), new Vector3(0.62f, 0.05f, 0.62f), dark);
+            noseCap.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            var tailCap = Part(root.transform, "DeckTail", PrimitiveType.Cylinder, new Vector3(0f, 0f, -0.85f), new Vector3(0.62f, 0.05f, 0.62f), dark);
+            tailCap.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
 
-            // Hover pads under the hull.
-            foreach (var z in new[] { -0.60f, 0.60f })
+            // Grip surface.
+            Part(root.transform, "Grip", PrimitiveType.Cube, new Vector3(0f, 0.06f, 0f), new Vector3(0.46f, 0.02f, 1.30f), shell);
+
+            // Front nacelle: the tall rounded column from the reference.
+            var neck = Part(root.transform, "Nacelle", PrimitiveType.Cylinder, new Vector3(0f, 0.42f, 0.72f), new Vector3(0.42f, 0.34f, 0.42f), dark);
+            neck.transform.localRotation = Quaternion.identity;
+            var cap = Part(root.transform, "NacelleCap", PrimitiveType.Sphere, new Vector3(0f, 0.60f, 0.72f), new Vector3(0.42f, 0.30f, 0.42f), dark);
+            Part(root.transform, "NacelleTrim", PrimitiveType.Cylinder, new Vector3(0f, 0.30f, 0.72f), new Vector3(0.45f, 0.02f, 0.45f), metal);
+
+            // Handlebars above the nacelle.
+            Part(root.transform, "Bars", PrimitiveType.Cube, new Vector3(0f, 0.92f, 0.74f), new Vector3(0.72f, 0.05f, 0.05f), metal);
+            foreach (var x in new[] { -0.34f, 0.34f })
             {
-                Part(root.transform, "Skirt", PrimitiveType.Cylinder, new Vector3(0f, -0.12f, z), new Vector3(0.44f, 0.02f, 0.44f), dark);
-                Part(root.transform, "SkirtGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.145f, z), new Vector3(0.34f, 0.006f, 0.34f), cyan);
-                // Thruster plume hanging under each pad.
-                var plume = Part(root.transform, z < 0 ? "PadPlumeA" : "PadPlumeB", PrimitiveType.Cylinder,
-                    new Vector3(0f, -0.30f, z), new Vector3(0.26f, 0.16f, 0.26f), cyan);
-                plume.name = z < 0 ? "PadPlumeA" : "PadPlumeB";
-            }
-
-            // Seat, like the game's ride-on.
-            Part(root.transform, "SeatBase", PrimitiveType.Cube, new Vector3(0f, 0.26f, -0.52f), new Vector3(0.46f, 0.06f, 0.52f), dark);
-            Part(root.transform, "Seat", PrimitiveType.Cube, new Vector3(0f, 0.32f, -0.52f), new Vector3(0.44f, 0.10f, 0.46f), shell);
-            Part(root.transform, "SeatBack", PrimitiveType.Cube, new Vector3(0f, 0.46f, -0.74f), new Vector3(0.44f, 0.28f, 0.08f), dark);
-
-            // Dash + windscreen.
-            Part(root.transform, "Dash", PrimitiveType.Cube, new Vector3(0f, 0.34f, 0.20f), new Vector3(0.46f, 0.10f, 0.12f), metal);
-            Part(root.transform, "Screen", PrimitiveType.Cube, new Vector3(0f, 0.50f, 0.24f), new Vector3(0.44f, 0.24f, 0.03f), glass);
-
-            // Steering wheel with two grips.
-            var wheelRoot = new GameObject("SteerWheel");
-            wheelRoot.transform.SetParent(root.transform, false);
-            wheelRoot.transform.localPosition = new Vector3(0f, 0.50f, 0.12f);
-            wheelRoot.transform.localRotation = Quaternion.Euler(-18f, 0f, 0f);
-            var disc = Part(wheelRoot.transform, "WheelDisc", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.32f, 0.018f, 0.32f), orange);
-            disc.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            var hub = Part(wheelRoot.transform, "Hub", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.09f, 0.028f, 0.09f), metal);
-            hub.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            foreach (var x in new[] { -0.28f, 0.28f })
-            {
-                var grip = Part(wheelRoot.transform, "Grip", PrimitiveType.Cylinder, new Vector3(x, 0f, 0f), new Vector3(0.05f, 0.085f, 0.05f), dark);
+                var grip = Part(root.transform, "BarGrip", PrimitiveType.Cylinder, new Vector3(x, 0.92f, 0.74f), new Vector3(0.045f, 0.09f, 0.045f), dark);
                 grip.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
             }
+            Part(root.transform, "Stem", PrimitiveType.Cube, new Vector3(0f, 0.78f, 0.73f), new Vector3(0.06f, 0.28f, 0.06f), metal);
 
-            // Rear thrusters: dark nozzles with a glow inside, at the back where exhaust belongs.
-            for (int i = 0; i < 2; i++)
+            // Seat pad at the back.
+            Part(root.transform, "Seat", PrimitiveType.Cube, new Vector3(0f, 0.08f, -0.42f), new Vector3(0.40f, 0.05f, 0.44f), shell);
+
+            // Blue underglow: two long strips plus a ring under each pad.
+            foreach (var z in new[] { -0.50f, 0f, 0.50f })
             {
-                var x = i == 0 ? -0.20f : 0.20f;
-                var nozzle = Part(root.transform, "Nozzle", PrimitiveType.Cylinder, new Vector3(x, -0.06f, -1.02f), new Vector3(0.13f, 0.10f, 0.13f), metal);
-                nozzle.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-                Part(root.transform, i == 0 ? "ExhaustA" : "ExhaustB", PrimitiveType.Cylinder, new Vector3(x, -0.06f, -1.13f), new Vector3(0.09f, 0.012f, 0.09f), cyan)
-                    .transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                Part(root.transform, "GlowStrip", PrimitiveType.Cube, new Vector3(0f, -0.055f, z), new Vector3(0.10f, 0.01f, 0.42f), cyan);
             }
+            Part(root.transform, "GlowEdgeL", PrimitiveType.Cube, new Vector3(-0.28f, -0.05f, 0f), new Vector3(0.02f, 0.01f, 1.60f), cyan);
+            Part(root.transform, "GlowEdgeR", PrimitiveType.Cube, new Vector3(0.28f, -0.05f, 0f), new Vector3(0.02f, 0.01f, 1.60f), cyan);
 
-            // Foot wells.
-            Part(root.transform, "FootL", PrimitiveType.Cube, new Vector3(-0.24f, 0.10f, 0.22f), new Vector3(0.22f, 0.02f, 0.34f), dark);
-            Part(root.transform, "FootR", PrimitiveType.Cube, new Vector3(0.24f, 0.10f, 0.22f), new Vector3(0.22f, 0.02f, 0.34f), dark);
+            // Hover pads with glow discs and plumes.
+            foreach (var z in new[] { -0.62f, 0.62f })
+            {
+                Part(root.transform, "Skirt", PrimitiveType.Cylinder, new Vector3(0f, -0.11f, z), new Vector3(0.40f, 0.015f, 0.40f), dark);
+                Part(root.transform, "SkirtGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.13f, z), new Vector3(0.31f, 0.005f, 0.31f), cyan);
+                var plume = Part(root.transform, z < 0 ? "PadPlumeA" : "PadPlumeB", PrimitiveType.Cylinder,
+                    new Vector3(0f, -0.28f, z), new Vector3(0.24f, 0.14f, 0.24f), cyan);
+                plume.name = z < 0 ? "PadPlumeA" : "PadPlumeB";
+            }
 
             return root;
         }
