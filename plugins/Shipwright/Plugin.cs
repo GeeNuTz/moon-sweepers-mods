@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "1.6.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "1.7.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -43,7 +43,7 @@ namespace Shipwright
             _match = Config.Bind("Model", "MatchName", "ride",
                 "Catalogue name (case-insensitive substring) of the vehicle whose model is replaced.");
 
-            _lift = Config.Bind("Model", "HoverLift", 0.30f,
+            _lift = Config.Bind("Model", "HoverLift", 0.05f,
                 "Metres the body is raised above the vehicle's own origin. This is a look: the physics is still the base vehicle's.");
             _bob = Config.Bind("Model", "Bob", true, "Idle bob so it reads as hovering.");
             _speed = Config.Bind("Ride", "SpeedMultiplier", 2.2f, "Multiplies the base vehicle's catalogue speed.");
@@ -75,7 +75,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 1.6.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 1.7.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -88,7 +88,7 @@ namespace Shipwright
     {
         public static string Mode = "hoverboard";
         public static string Match = "ride";
-        public static float Lift = 0.30f;
+        public static float Lift = 0.05f;
         public static bool Bob = true;
         public static float SpeedMultiplier = 2.2f;
         public static bool NoClean = true;
@@ -105,6 +105,8 @@ namespace Shipwright
 
         private float _phase;
         private float _lastScroll;
+        private Vector3 _exhaustBase = Vector3.one;
+        private bool _captured;
 
         private void Update()
         {
@@ -131,7 +133,8 @@ namespace Shipwright
             var p = transform.localPosition;
             transform.localPosition = new Vector3(p.x, BaseY + Mathf.Sin(_phase) * 0.025f, p.z);
 
-            // Exhaust plume grows with speed.
+            // Exhaust: relative to the part's own size (1.6.0 blew it up 9x by
+            // writing an absolute scale), and only visible while moving.
             float speed = 0f;
             try
             {
@@ -139,11 +142,18 @@ namespace Shipwright
                 if (rb != null) speed = rb.linearVelocity.magnitude;
             }
             catch { }
-            float t = Mathf.Clamp01(speed / 16f);
-            float flicker = 1f + Mathf.Sin(_phase * 6f) * 0.12f;
-            var s = new Vector3(0.9f, (0.5f + t * 3.4f) * flicker, 0.9f);
-            if (ExhaustA != null) ExhaustA.localScale = s;
-            if (ExhaustB != null) ExhaustB.localScale = s;
+
+            if (ExhaustA != null && !_captured) { _exhaustBase = ExhaustA.localScale; _captured = true; }
+
+            float t = Mathf.Clamp01(speed / 14f);
+            float flicker = 1f + Mathf.Sin(_phase * 7f) * 0.15f;
+            var wanted = new Vector3(
+                _exhaustBase.x * (0.8f + t * 0.5f),
+                _exhaustBase.y * (0.5f + t * 2.6f) * flicker,
+                _exhaustBase.z * (0.8f + t * 0.5f));
+
+            if (ExhaustA != null) { ExhaustA.gameObject.SetActive(speed > 0.4f); ExhaustA.localScale = wanted; }
+            if (ExhaustB != null) { ExhaustB.gameObject.SetActive(speed > 0.4f); ExhaustB.localScale = wanted; }
         }
     }
 
@@ -391,10 +401,10 @@ namespace Shipwright
             }
 
             // Exhaust: two plumes under the tail, scaled by speed at runtime.
-            foreach (var x in new[] { -0.17f, 0.17f })
+            foreach (var x in new[] { -0.16f, 0.16f })
             {
                 var name = x < 0 ? "ExhaustA" : "ExhaustB";
-                Part(root.transform, name, PrimitiveType.Cylinder, new Vector3(x, -0.20f, -0.92f), new Vector3(0.11f, 0.10f, 0.11f), glow);
+                Part(root.transform, name, PrimitiveType.Cylinder, new Vector3(x, -0.15f, -0.95f), new Vector3(0.055f, 0.05f, 0.055f), glow);
             }
 
             // Foot plates.
