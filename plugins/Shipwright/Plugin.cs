@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "2.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "2.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -38,6 +38,7 @@ namespace Shipwright
         private static ConfigEntry<string> _name;
         private static ConfigEntry<float> _targetKmh;
         private static ConfigEntry<float> _kmhPerUnit;
+        private static ConfigEntry<float> _footprint;
 
         public override void Load()
         {
@@ -65,6 +66,9 @@ namespace Shipwright
             Settings.VehicleName = _name.Value;
             Settings.TargetKmh = _targetKmh.Value;
             Settings.KmhPerUnit = _kmhPerUnit.Value;
+            _footprint = Config.Bind("Ride", "FootprintScale", 0.55f,
+                "Body size as a fraction of the base vehicle's bounding box. The Ride-on sweeper is 3.4 m long, so 1.0 is absurdly big.");
+            Settings.Footprint = _footprint.Value;
 
             // Log the catalogue up front so the config can name a vehicle we actually have.
             VehicleModelPatch.DumpCatalogue();
@@ -85,7 +89,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 2.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 2.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -105,6 +109,7 @@ namespace Shipwright
         public static string VehicleName = "Hovercraft";
         public static float TargetKmh = 70f;
         public static float KmhPerUnit = 0.82f;
+        public static float Footprint = 0.55f;
     }
 
     /// <summary>Tiny vertical idle so the parked model reads as floating.</summary>
@@ -115,6 +120,7 @@ namespace Shipwright
         public float BaseY;
         public Transform ExhaustA;
         public Transform ExhaustB;
+        public Transform[] Pads;
 
         private float _phase;
         private float _scrollAcc;
@@ -156,7 +162,7 @@ namespace Shipwright
 
                 if (Mathf.Abs(delta) > 0.02f && Mathf.Abs(delta) < 1.5f)
                 {
-                    BaseY += delta * 0.5f;          // converge without snapping
+                    BaseY = Mathf.Clamp(BaseY + delta * 0.5f, -0.10f, 0.35f);
                     Settings.Lift = BaseY;
                     ShipwrightPlugin.L.LogInfo($"auto-fit: feet={feet:F2} deckTop={deckTop:F2} delta={delta:F2} -> lift {BaseY:F2}");
                 }
@@ -179,11 +185,11 @@ namespace Shipwright
                     var delta = mouse.scroll.ReadValue().y;
                     if (Mathf.Abs(delta) > 0.01f) _scrollAcc += delta;
 
-                    if (Mathf.Abs(_scrollAcc) >= 120f)
+                    if (Mathf.Abs(_scrollAcc) >= 0.5f)
                     {
-                        int notches = (int)(_scrollAcc / 120f);
-                        _scrollAcc -= notches * 120f;
-                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.05f, -0.2f, 1.5f);
+                        int notches = (int)Mathf.Sign(_scrollAcc);
+                        _scrollAcc = 0f;
+                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.04f, -0.10f, 0.35f);
                         BaseY = Settings.Lift;
                         _fitted = true;                 // manual wins; stop auto-fitting
                         ShipwrightPlugin.L.LogInfo($"hover height {Settings.Lift:F2} m (manual)");
@@ -208,6 +214,21 @@ namespace Shipwright
             catch { }
 
             if (ExhaustA != null && !_captured) { _exhaustBase = ExhaustA.localScale; _captured = true; }
+
+            // Hover pads brighten and widen with ride height: higher = more lift showing.
+            if (Pads != null)
+            {
+                float h = Mathf.Clamp01((BaseY + 0.10f) / 0.45f);
+                foreach (var pad in Pads)
+                {
+                    if (pad == null) continue;
+                    var r = pad.GetComponent(Il2CppType.Of<Renderer>()).TryCast<Renderer>();
+                    if (r == null) continue;
+                    float glow = 0.55f + h * 0.45f;
+                    r.material.color = new Color(0.10f * glow, 0.85f * glow, 1f * glow);
+                    pad.localScale = new Vector3(0.30f + h * 0.06f, 0.006f, 0.30f + h * 0.06f);
+                }
+            }
 
             float t = Mathf.Clamp01(speed / 14f);
             float flicker = 1f + Mathf.Sin(_phase * 7f) * 0.15f;
@@ -356,8 +377,8 @@ namespace Shipwright
                 float sx = 1f, sz = 1f;
                 if (vanillaSize.x > 0.1f && vanillaSize.z > 0.1f)
                 {
-                    sx = Mathf.Clamp(vanillaSize.x * 0.92f / 0.74f, 0.6f, 2.0f);
-                    sz = Mathf.Clamp(vanillaSize.z * 0.92f / 2.00f, 0.6f, 2.0f);
+                    sx = Mathf.Clamp(vanillaSize.x * Settings.Footprint / 0.74f, 0.4f, 1.6f);
+                    sz = Mathf.Clamp(vanillaSize.z * Settings.Footprint / 2.00f, 0.4f, 1.6f);
                 }
                 t.localScale = new Vector3(sx, 1f, sz);
                 // Deck top (0.045 * 1) sits on the vehicle's base plate.
@@ -403,6 +424,14 @@ namespace Shipwright
                         bob.BaseY = Settings.Lift;
                         bob.ExhaustA = t.Find("ExhaustA");
                         bob.ExhaustB = t.Find("ExhaustB");
+                        var pads = new List<Transform>();
+                        for (int i = 0; i < t.childCount; i++)
+                        {
+                            var child = t.GetChild(i);
+                            if (child != null && child.name == "SkirtGlow") pads.Add(child);
+                        }
+                        bob.Pads = pads.ToArray();
+                        ShipwrightPlugin.L.LogInfo($"hover pads found: {pads.Count}");
                     }
                 }
 
@@ -515,13 +544,13 @@ namespace Shipwright
             Part(root.transform, "SeatBack", PrimitiveType.Cube, new Vector3(0f, 0.46f, -0.74f), new Vector3(0.44f, 0.28f, 0.08f), dark);
 
             // Dash + windscreen.
-            Part(root.transform, "Dash", PrimitiveType.Cube, new Vector3(0f, 0.30f, 0.62f), new Vector3(0.50f, 0.10f, 0.14f), metal);
-            Part(root.transform, "Screen", PrimitiveType.Cube, new Vector3(0f, 0.48f, 0.66f), new Vector3(0.48f, 0.26f, 0.03f), glass);
+            Part(root.transform, "Dash", PrimitiveType.Cube, new Vector3(0f, 0.34f, 0.20f), new Vector3(0.46f, 0.10f, 0.12f), metal);
+            Part(root.transform, "Screen", PrimitiveType.Cube, new Vector3(0f, 0.50f, 0.24f), new Vector3(0.44f, 0.24f, 0.03f), glass);
 
             // Steering wheel with two grips.
             var wheelRoot = new GameObject("SteerWheel");
             wheelRoot.transform.SetParent(root.transform, false);
-            wheelRoot.transform.localPosition = new Vector3(0f, 0.46f, 0.52f);
+            wheelRoot.transform.localPosition = new Vector3(0f, 0.50f, 0.12f);
             wheelRoot.transform.localRotation = Quaternion.Euler(-18f, 0f, 0f);
             var disc = Part(wheelRoot.transform, "WheelDisc", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.32f, 0.018f, 0.32f), orange);
             disc.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
