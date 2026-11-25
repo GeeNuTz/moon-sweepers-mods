@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "1.9.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "2.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -35,6 +35,9 @@ namespace Shipwright
         private static ConfigEntry<bool> _bob;
         private static ConfigEntry<float> _speed;
         private static ConfigEntry<bool> _noClean;
+        private static ConfigEntry<string> _name;
+        private static ConfigEntry<float> _targetKmh;
+        private static ConfigEntry<float> _kmhPerUnit;
 
         public override void Load()
         {
@@ -55,6 +58,13 @@ namespace Shipwright
             Settings.Bob = _bob.Value;
             Settings.SpeedMultiplier = _speed.Value;
             Settings.NoClean = _noClean.Value;
+            _name = Config.Bind("Ride", "VehicleName", "Hovercraft", "Catalogue name shown in the garage and on pad.");
+            _targetKmh = Config.Bind("Ride", "TargetKmh", 70f, "Cruise speed in km/h (boost is the game's own Shift boost).");
+            _kmhPerUnit = Config.Bind("Ride", "KmhPerCatalogueUnit", 0.82f,
+                "km/h per catalogue speed unit, measured in game: 15.84 units read 13 km/h.");
+            Settings.VehicleName = _name.Value;
+            Settings.TargetKmh = _targetKmh.Value;
+            Settings.KmhPerUnit = _kmhPerUnit.Value;
 
             // Log the catalogue up front so the config can name a vehicle we actually have.
             VehicleModelPatch.DumpCatalogue();
@@ -75,7 +85,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 1.9.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 2.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -92,6 +102,9 @@ namespace Shipwright
         public static bool Bob = true;
         public static float SpeedMultiplier = 2.2f;
         public static bool NoClean = true;
+        public static string VehicleName = "Hovercraft";
+        public static float TargetKmh = 70f;
+        public static float KmhPerUnit = 0.82f;
     }
 
     /// <summary>Tiny vertical idle so the parked model reads as floating.</summary>
@@ -104,7 +117,7 @@ namespace Shipwright
         public Transform ExhaustB;
 
         private float _phase;
-        private float _lastScroll;
+        private float _scrollAcc;
         private Vector3 _exhaustBase = Vector3.one;
         private bool _captured;
         private bool _fitted;
@@ -161,13 +174,18 @@ namespace Shipwright
                 var mouse = UnityEngine.InputSystem.Mouse.current;
                 if (mouse != null)
                 {
-                    var scroll = mouse.scroll.ReadValue().y;
-                    if (Mathf.Abs(scroll) > 0.01f && Mathf.Abs(scroll - _lastScroll) > 0.01f)
+                    // Mouse scroll arrives as an accumulated delta, not a per-notch value:
+                    // step once per 120 units so a single notch moves 5 cm.
+                    var delta = mouse.scroll.ReadValue().y;
+                    if (Mathf.Abs(delta) > 0.01f) _scrollAcc += delta;
+
+                    if (Mathf.Abs(_scrollAcc) >= 120f)
                     {
-                        _lastScroll = scroll;
-                        Settings.Lift = Mathf.Clamp(Settings.Lift + Mathf.Sign(scroll) * 0.05f, 0f, 1.5f);
+                        int notches = (int)(_scrollAcc / 120f);
+                        _scrollAcc -= notches * 120f;
+                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.05f, -0.2f, 1.5f);
                         BaseY = Settings.Lift;
-                        _fitted = false;
+                        _fitted = true;                 // manual wins; stop auto-fitting
                         ShipwrightPlugin.L.LogInfo($"hover height {Settings.Lift:F2} m (manual)");
                     }
                 }
@@ -234,11 +252,18 @@ namespace Shipwright
                 var items = MoonPrototypeCatalog.Vehicles;
                 var it = items[_target];
                 if (it == null) return;
+
                 var before = it.speed;
-                it.speed = before * Settings.SpeedMultiplier;
-                ShipwrightPlugin.L.LogInfo($"speed of '{it.name}': {before} -> {it.speed} (x{Settings.SpeedMultiplier})");
+                float wanted = Settings.KmhPerUnit > 0.01f
+                    ? Settings.TargetKmh / Settings.KmhPerUnit
+                    : before * Settings.SpeedMultiplier;
+                it.speed = wanted;
+
+                if (!string.IsNullOrWhiteSpace(Settings.VehicleName)) it.name = Settings.VehicleName;
+
+                ShipwrightPlugin.L.LogInfo($"vehicle '{it.name}': speed {before:F1} -> {it.speed:F1} units (~{Settings.TargetKmh:F0} km/h)");
             }
-            catch (Exception e) { ShipwrightPlugin.L.LogError("speed scaling failed: " + e.Message); }
+            catch (Exception e) { ShipwrightPlugin.L.LogError("apply identity failed: " + e.Message); }
         }
 
         private static int ResolveTarget()
@@ -390,6 +415,30 @@ namespace Shipwright
         }
 
         // ---------------------------------------------------------------- material helper
+        private static readonly Dictionary<string, Material> _gameMats = new();
+
+        /// <summary>The game's own materials (shell/dark/orange/metal/cyan/glass), read by reflection.</summary>
+        private static Material GameMat(string field, Color fallback)
+        {
+            if (!string.IsNullOrEmpty(field))
+            {
+                if (_gameMats.TryGetValue(field, out var cached) && cached != null) return cached;
+                try
+                {
+                    var f = AccessTools.Field(typeof(MoonPrototypeModels), field);
+                    var mat = f?.GetValue(null) as Material;
+                    if (mat != null)
+                    {
+                        _gameMats[field] = mat;
+                        ShipwrightPlugin.L.LogInfo($"material '{field}' from the game (shader '{(mat.shader != null ? mat.shader.name : "?")}')");
+                        return mat;
+                    }
+                }
+                catch { }
+            }
+            return Mat(null, fallback);
+        }
+
         private static Material Mat(MoonPrototypeModels m, Color c, float metallic = 0.2f)
         {
             // Prefer the game's own material factory so shading matches the rest of the game.
@@ -433,67 +482,70 @@ namespace Shipwright
         // ---------------------------------------------------------------- models
         private static GameObject BuildHoverboard(MoonPrototypeModels m, Transform parent)
         {
-            var root = new GameObject("HoverBike");
+            var root = new GameObject("Hovercraft");
             root.transform.SetParent(parent, false);
 
-            var deck   = Mat(m, new Color(0.13f, 0.14f, 0.17f));   // deck / chassis
-            var trim   = Mat(m, new Color(1.00f, 0.55f, 0.10f));   // ride-on sweeper orange
-            var cyan   = Mat(m, new Color(0.10f, 0.85f, 1.00f));   // accent
-            var seatM  = Mat(m, new Color(0.05f, 0.05f, 0.06f));   // seat vinyl
-            var metal  = Mat(m, new Color(0.72f, 0.74f, 0.78f));   // column / handles
-            var glow   = Mat(m, new Color(0.35f, 0.95f, 1.00f));   // underside glow
+            var shell = GameMat("shell", new Color(0.86f, 0.87f, 0.90f));
+            var dark  = GameMat("dark",  new Color(0.12f, 0.13f, 0.16f));
+            var orange = GameMat("orange", new Color(1.00f, 0.55f, 0.10f));
+            var metal = GameMat("metal", new Color(0.72f, 0.74f, 0.78f));
+            var cyan  = GameMat("cyan",  new Color(0.10f, 0.85f, 1.00f));
+            var glass = GameMat("glass", new Color(0.55f, 0.85f, 0.95f));
 
-            // Chassis: a longer deck than a skateboard, so the seat and column have room.
-            Part(root.transform, "Deck",  PrimitiveType.Cube, new Vector3(0f, 0f, 0f),      new Vector3(0.74f, 0.09f, 2.00f), deck);
-            Part(root.transform, "Spine", PrimitiveType.Cube, new Vector3(0f, 0.06f, 0f),   new Vector3(0.22f, 0.06f, 1.70f), trim);
-            Part(root.transform, "Nose",  PrimitiveType.Cube, new Vector3(0f, 0.05f, 1.02f), new Vector3(0.60f, 0.07f, 0.24f), trim);
-            Part(root.transform, "Tail",  PrimitiveType.Cube, new Vector3(0f, 0.05f, -1.02f), new Vector3(0.60f, 0.07f, 0.24f), trim);
-            Part(root.transform, "StripL", PrimitiveType.Cube, new Vector3(-0.35f, 0.05f, 0f), new Vector3(0.03f, 0.02f, 1.85f), cyan);
-            Part(root.transform, "StripR", PrimitiveType.Cube, new Vector3(0.35f, 0.05f, 0f),  new Vector3(0.03f, 0.02f, 1.85f), cyan);
+            // Hull: the same shell colour the game uses on its machines.
+            Part(root.transform, "Hull", PrimitiveType.Cube, new Vector3(0f, 0f, 0f), new Vector3(0.78f, 0.16f, 2.00f), shell);
+            Part(root.transform, "HullTop", PrimitiveType.Cube, new Vector3(0f, 0.12f, -0.10f), new Vector3(0.66f, 0.08f, 1.30f), dark);
+            Part(root.transform, "Nose", PrimitiveType.Cube, new Vector3(0f, 0.02f, 1.00f), new Vector3(0.62f, 0.12f, 0.30f), orange);
+            Part(root.transform, "Tail", PrimitiveType.Cube, new Vector3(0f, 0.02f, -1.00f), new Vector3(0.66f, 0.12f, 0.24f), orange);
+            Part(root.transform, "RailL", PrimitiveType.Cube, new Vector3(-0.36f, 0.10f, 0f), new Vector3(0.05f, 0.05f, 1.90f), metal);
+            Part(root.transform, "RailR", PrimitiveType.Cube, new Vector3(0.36f, 0.10f, 0f), new Vector3(0.05f, 0.05f, 1.90f), metal);
+            Part(root.transform, "StripeL", PrimitiveType.Cube, new Vector3(-0.30f, 0.09f, 0f), new Vector3(0.04f, 0.02f, 1.85f), cyan);
+            Part(root.transform, "StripeR", PrimitiveType.Cube, new Vector3(0.30f, 0.09f, 0f), new Vector3(0.04f, 0.02f, 1.85f), cyan);
 
-            // Hover pads + glow discs.
-            foreach (var z in new[] { -0.62f, 0.62f })
+            // Hover pads under the hull.
+            foreach (var z in new[] { -0.60f, 0.60f })
             {
-                Part(root.transform, "Pad", PrimitiveType.Cylinder, new Vector3(0f, -0.10f, z), new Vector3(0.36f, 0.03f, 0.36f), deck);
-                Part(root.transform, "PadGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.135f, z), new Vector3(0.31f, 0.008f, 0.31f), glow);
+                Part(root.transform, "Skirt", PrimitiveType.Cylinder, new Vector3(0f, -0.12f, z), new Vector3(0.44f, 0.02f, 0.44f), dark);
+                Part(root.transform, "SkirtGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.145f, z), new Vector3(0.34f, 0.006f, 0.34f), cyan);
             }
 
-            // Seat: cushion plus a low backrest, like the ride-on sweeper.
-            Part(root.transform, "SeatBase", PrimitiveType.Cube, new Vector3(0f, 0.24f, -0.52f), new Vector3(0.46f, 0.06f, 0.52f), deck);
-            Part(root.transform, "SeatCushion", PrimitiveType.Cube, new Vector3(0f, 0.30f, -0.52f), new Vector3(0.44f, 0.10f, 0.46f), seatM);
-            Part(root.transform, "SeatBack", PrimitiveType.Cube, new Vector3(0f, 0.44f, -0.74f), new Vector3(0.44f, 0.30f, 0.08f), seatM);
+            // Seat, like the game's ride-on.
+            Part(root.transform, "SeatBase", PrimitiveType.Cube, new Vector3(0f, 0.26f, -0.52f), new Vector3(0.46f, 0.06f, 0.52f), dark);
+            Part(root.transform, "Seat", PrimitiveType.Cube, new Vector3(0f, 0.32f, -0.52f), new Vector3(0.44f, 0.10f, 0.46f), shell);
+            Part(root.transform, "SeatBack", PrimitiveType.Cube, new Vector3(0f, 0.46f, -0.74f), new Vector3(0.44f, 0.28f, 0.08f), dark);
 
-            // Steering column, tilted back toward the rider.
-            var column = Part(root.transform, "Column", PrimitiveType.Cube, new Vector3(0f, 0.42f, 0.66f), new Vector3(0.07f, 0.62f, 0.07f), metal);
-            column.transform.localRotation = Quaternion.Euler(-18f, 0f, 0f);
+            // Dash + windscreen.
+            Part(root.transform, "Dash", PrimitiveType.Cube, new Vector3(0f, 0.30f, 0.62f), new Vector3(0.50f, 0.10f, 0.14f), metal);
+            Part(root.transform, "Screen", PrimitiveType.Cube, new Vector3(0f, 0.48f, 0.66f), new Vector3(0.48f, 0.26f, 0.03f), glass);
 
-            // Steering wheel: a flattened disc standing vertical, with two grip handles.
+            // Steering wheel with two grips.
             var wheelRoot = new GameObject("SteerWheel");
             wheelRoot.transform.SetParent(root.transform, false);
-            wheelRoot.transform.localPosition = new Vector3(0f, 0.74f, 0.56f);
+            wheelRoot.transform.localPosition = new Vector3(0f, 0.46f, 0.52f);
             wheelRoot.transform.localRotation = Quaternion.Euler(-18f, 0f, 0f);
-
-            var disc = Part(wheelRoot.transform, "WheelDisc", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.34f, 0.02f, 0.34f), trim);
-            disc.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);   // face the rider
-            var hub = Part(wheelRoot.transform, "Hub", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.10f, 0.03f, 0.10f), metal);
+            var disc = Part(wheelRoot.transform, "WheelDisc", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.32f, 0.018f, 0.32f), orange);
+            disc.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            var hub = Part(wheelRoot.transform, "Hub", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.09f, 0.028f, 0.09f), metal);
             hub.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-
-            foreach (var x in new[] { -0.30f, 0.30f })
+            foreach (var x in new[] { -0.28f, 0.28f })
             {
-                var grip = Part(wheelRoot.transform, "Grip", PrimitiveType.Cylinder, new Vector3(x, 0f, 0f), new Vector3(0.06f, 0.09f, 0.06f), seatM);
-                grip.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);   // along X, like a handlebar grip
+                var grip = Part(wheelRoot.transform, "Grip", PrimitiveType.Cylinder, new Vector3(x, 0f, 0f), new Vector3(0.05f, 0.085f, 0.05f), dark);
+                grip.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
             }
 
-            // Exhaust: two plumes under the tail, scaled by speed at runtime.
-            foreach (var x in new[] { -0.16f, 0.16f })
+            // Rear thrusters: dark nozzles with a glow inside, at the back where exhaust belongs.
+            for (int i = 0; i < 2; i++)
             {
-                var name = x < 0 ? "ExhaustA" : "ExhaustB";
-                Part(root.transform, name, PrimitiveType.Cylinder, new Vector3(x, -0.15f, -0.95f), new Vector3(0.055f, 0.05f, 0.055f), glow);
+                var x = i == 0 ? -0.20f : 0.20f;
+                var nozzle = Part(root.transform, "Nozzle", PrimitiveType.Cylinder, new Vector3(x, -0.06f, -1.02f), new Vector3(0.13f, 0.10f, 0.13f), metal);
+                nozzle.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                Part(root.transform, i == 0 ? "ExhaustA" : "ExhaustB", PrimitiveType.Cylinder, new Vector3(x, -0.06f, -1.13f), new Vector3(0.09f, 0.012f, 0.09f), cyan)
+                    .transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
             }
 
-            // Foot plates.
-            Part(root.transform, "FootL", PrimitiveType.Cube, new Vector3(-0.22f, 0.065f, 0.20f), new Vector3(0.24f, 0.02f, 0.34f), seatM);
-            Part(root.transform, "FootR", PrimitiveType.Cube, new Vector3(0.22f, 0.065f, 0.20f), new Vector3(0.24f, 0.02f, 0.34f), seatM);
+            // Foot wells.
+            Part(root.transform, "FootL", PrimitiveType.Cube, new Vector3(-0.24f, 0.10f, 0.22f), new Vector3(0.22f, 0.02f, 0.34f), dark);
+            Part(root.transform, "FootR", PrimitiveType.Cube, new Vector3(0.24f, 0.10f, 0.22f), new Vector3(0.22f, 0.02f, 0.34f), dark);
 
             return root;
         }
