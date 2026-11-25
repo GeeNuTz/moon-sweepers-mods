@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "2.3.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "2.4.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -89,7 +89,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 2.3.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 2.4.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -174,6 +174,36 @@ namespace Shipwright
             catch { }
         }
 
+        private bool _aligned;
+        private float _nextAlign;
+
+        /// <summary>Slides the body so the seat sits under the rider, measured in world space.</summary>
+        private void AlignToRider()
+        {
+            if (_aligned || Time.time < _nextAlign) return;
+            _nextAlign = Time.time + 0.5f;
+
+            try
+            {
+                var visuals = UnityEngine.Object.FindObjectsOfType(Il2CppType.Of<MoonPlayerVisual>());
+                if (visuals == null || visuals.Length == 0) return;
+                var pv = visuals[0].TryCast<MoonPlayerVisual>();
+                if (pv == null) return;
+
+                var anchor = transform.parent != null ? transform.parent : transform;
+                float dist = Vector3.Distance(pv.transform.position, anchor.position);
+                if (dist > 6f) return;                      // he is somewhere else entirely
+
+                var local = anchor.InverseTransformDirection(pv.transform.position - anchor.position);
+                float seatZ = -0.42f * transform.localScale.z;
+                var p = transform.localPosition;
+                transform.localPosition = new Vector3(local.x, p.y, local.z - seatZ);
+                _aligned = true;
+                ShipwrightPlugin.L.LogInfo($"seat aligned at runtime: rider=({local.x:F2}, {local.z:F2}) dist={dist:F2}");
+            }
+            catch { }
+        }
+
         /// <summary>Altitude hold: the vehicle itself is flown, not just its model.</summary>
         private void FixedUpdate()
         {
@@ -211,6 +241,7 @@ namespace Shipwright
 
         private void Update()
         {
+            AlignToRider();
             _phase += Time.deltaTime * 2.1f;
 
             // Hover height on the scroll wheel.
@@ -434,29 +465,10 @@ namespace Shipwright
                 }
                 t.localScale = new Vector3(sx, 1f, sz);
 
-                // Seat goes under the rider: measure him in vehicle space and offset our
-                // root so the seat, not the middle of the deck, is where he stands.
-                float seatZ = -0.52f * sz;
-                Vector3 localPos = new Vector3(0f, vanillaBase + 0.05f, 0f);
-                try
-                {
-                    var vis = UnityEngine.Object.FindObjectsOfType(Il2CppType.Of<MoonPlayerVisual>());
-                    if (vis != null && vis.Length > 0)
-                    {
-                        var pv = vis[0].TryCast<MoonPlayerVisual>();
-                        if (pv != null)
-                        {
-                            // Direction from the model origin, not an absolute point in local
-                            // space: InverseTransformPoint returned the player's world-scale
-                            // coordinates (~1995) and threw the body two kilometres away.
-                            var lp = host.InverseTransformDirection(pv.transform.position - host.position);
-                            localPos.x = lp.x;
-                            localPos.z = lp.z - seatZ;
-                            ShipwrightPlugin.L.LogInfo($"seat aligned: rider=({lp.x:F2}, {lp.z:F2}) offset=({localPos.x:F2}, {localPos.z:F2})");
-                        }
-                    }
-                }
-                catch { }
+                // Alignment is done at runtime (HoverBob): at this point the model is
+                // still at the world origin, so the player looks ~2 km away and any offset
+                // computed here is garbage.
+                var localPos = new Vector3(0f, vanillaBase + 0.05f, 0f);
                 t.localPosition = localPos;
                 ShipwrightPlugin.L.LogInfo($"body scaled to vehicle: x{sx:F2} z{sz:F2}, deck y={t.localPosition.y:F2}");
 
