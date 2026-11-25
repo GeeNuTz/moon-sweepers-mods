@@ -1,41 +1,41 @@
 # hovercraft materials
-newmtl deck
+newmtl dark
 Kd 0.09 0.1 0.12
 Ka 0 0 0
 Ks 0.2 0.2 0.2
 Ns 40
 illum 2
-newmtl nacelle
-Kd 0.06 0.07 0.09
-Ka 0 0 0
-Ks 0.2 0.2 0.2
-Ns 40
-illum 2
-newmtl bars
-Kd 0.72 0.74 0.78
-Ka 0 0 0
-Ks 0.2 0.2 0.2
-Ns 40
-illum 2
-newmtl grip
-Kd 0.04 0.04 0.05
-Ka 0 0 0
-Ks 0.2 0.2 0.2
-Ns 40
-illum 2
-newmtl stem
-Kd 0.72 0.74 0.78
-Ka 0 0 0
-Ks 0.2 0.2 0.2
-Ns 40
-illum 2
-newmtl seat
+newmtl shell
 Kd 0.86 0.87 0.9
 Ka 0 0 0
 Ks 0.2 0.2 0.2
 Ns 40
 illum 2
-newmtl glow
+newmtl metal
+Kd 0.72 0.74 0.78
+Ka 0 0 0
+Ks 0.2 0.2 0.2
+Ns 40
+illum 2
+newmtl dark
+Kd 0.09 0.1 0.12
+Ka 0 0 0
+Ks 0.2 0.2 0.2
+Ns 40
+illum 2
+newmtl metal
+Kd 0.72 0.74 0.78
+Ka 0 0 0
+Ks 0.2 0.2 0.2
+Ns 40
+illum 2
+newmtl shell
+Kd 0.86 0.87 0.9
+Ka 0 0 0
+Ks 0.2 0.2 0.2
+Ns 40
+illum 2
+newmtl cyan
 Kd 0.1 0.85 1.0
 Ka 0 0 0
 Ks 0.2 0.2 0.2
