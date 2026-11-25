@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "3.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "3.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -89,7 +89,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 3.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 3.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -125,6 +125,7 @@ namespace Shipwright
         public Transform PadPlumeB;
         private Rigidbody _rb;
         private bool _rbSearched;
+        private float _nextAltLog;
 
         private float _phase;
         private float _scrollAcc;
@@ -234,6 +235,11 @@ namespace Shipwright
             if (float.IsPositiveInfinity(dist)) return;
 
             float target = Mathf.Clamp(0.35f + Settings.Lift, 0.25f, 1.6f);
+            if (Time.time >= _nextAltLog)
+            {
+                _nextAltLog = Time.time + 1f;
+                ShipwrightPlugin.L.LogInfo($"altitude: dist={(float.IsPositiveInfinity(dist) ? -1 : dist):F2} target={target:F2} vy={_rb.linearVelocity.y:F2} y={_rb.position.y:F1}");
+            }
             float error = target - dist;
             var v = _rb.linearVelocity;
             float vy = Mathf.Clamp(error * 2.5f, -5f, 5f);
@@ -263,6 +269,7 @@ namespace Shipwright
 
         private void Update()
         {
+            VehicleModelPatch.TryPendingAttach();
             AlignToRider();
             _phase += Time.deltaTime * 2.1f;
 
@@ -489,6 +496,7 @@ namespace Shipwright
                 // Prefer a real OBJ through Moon Framework (its AttachModel is documented
                 // for vehicles): a smooth mesh instead of stacked primitives.
                 GameObject built = null;
+                _pendingHost = null;
                 try
                 {
                     var obj = System.IO.Path.Combine(Paths.PluginPath, "Shipwright", "hovercraft.obj");
@@ -505,13 +513,20 @@ namespace Shipwright
                     }
                     else if (attach == null) ShipwrightPlugin.L.LogInfo("MoonFramework not present — using primitive body");
                 }
-                catch (Exception e) { ShipwrightPlugin.L.LogWarning("OBJ attach failed: " + e.Message); }
+                catch (Exception e)
+                {
+                    var inner = e.InnerException ?? e;
+                    ShipwrightPlugin.L.LogWarning($"OBJ attach failed: {inner.GetType().Name}: {inner.Message}");
+                    _pendingHost = host;
+                    _pendingFallback = null;
+                }
 
                 if (built == null)
                 {
                     built = string.Equals(Settings.Mode, "bike", StringComparison.OrdinalIgnoreCase)
                         ? BuildBike(__instance, host)
                         : BuildHoverboard(__instance, host);
+                    if (_pendingHost != null) _pendingFallback = built;
                 }
 
                 var t = built.transform;
@@ -597,6 +612,40 @@ namespace Shipwright
 
         // ---------------------------------------------------------------- material helper
         private static readonly Dictionary<string, Material> _gameMats = new();
+        private static Transform _pendingHost;
+        private static GameObject _pendingFallback;
+        private static float _nextAttach;
+
+        /// <summary>Retries the OBJ attach once Moon Framework reports Ready.</summary>
+        internal static void TryPendingAttach()
+        {
+            if (_pendingHost == null || Time.time < _nextAttach) return;
+            _nextAttach = Time.time + 2f;
+
+            try
+            {
+                var mf = Type.GetType("MoonFramework.Moon, MoonFramework");
+                if (mf == null) return;
+                var ready = mf.GetProperty("Ready")?.GetValue(null) as bool? ?? false;
+                if (!ready) return;
+
+                var attach = mf.GetMethod("AttachModel");
+                var obj = System.IO.Path.Combine(Paths.PluginPath, "Shipwright", "hovercraft.obj");
+                var built = attach?.Invoke(null, new object[] { _pendingHost, obj, null }) as GameObject;
+                if (built == null) { ShipwrightPlugin.L.LogWarning("deferred attach returned null"); return; }
+
+                built.name = "Hovercraft";
+                if (_pendingFallback != null) UnityEngine.Object.Destroy(_pendingFallback);
+                _pendingHost = null;
+                _pendingFallback = null;
+                ShipwrightPlugin.L.LogInfo("OBJ model attached (deferred) via MoonFramework");
+            }
+            catch (Exception e)
+            {
+                var inner = e.InnerException ?? e;
+                ShipwrightPlugin.L.LogWarning($"deferred attach failed: {inner.GetType().Name}: {inner.Message}");
+            }
+        }
 
         /// <summary>The game's own materials (shell/dark/orange/metal/cyan/glass), read by reflection.</summary>
         private static Material GameMat(string field, Color fallback)
