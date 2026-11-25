@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "1.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "1.3.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -31,6 +31,8 @@ namespace Shipwright
         internal static ManualLogSource L;
         private static ConfigEntry<string> _mode;
         private static ConfigEntry<string> _match;
+        private static ConfigEntry<float> _lift;
+        private static ConfigEntry<bool> _bob;
 
         public override void Load()
         {
@@ -39,11 +41,19 @@ namespace Shipwright
             _match = Config.Bind("Model", "MatchName", "ride",
                 "Catalogue name (case-insensitive substring) of the vehicle whose model is replaced.");
 
+            _lift = Config.Bind("Model", "HoverLift", 0.30f,
+                "Metres the body is raised above the vehicle's own origin. This is a look: the physics is still the base vehicle's.");
+            _bob = Config.Bind("Model", "Bob", true, "Idle bob so it reads as hovering.");
+
             Settings.Mode = _mode.Value;
             Settings.Match = _match.Value;
+            Settings.Lift = _lift.Value;
+            Settings.Bob = _bob.Value;
 
             // Log the catalogue up front so the config can name a vehicle we actually have.
             VehicleModelPatch.DumpCatalogue();
+
+            ClassInjector.RegisterTypeInIl2Cpp<HoverBob>();
 
             try
             {
@@ -59,7 +69,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 1.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 1.3.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -72,6 +82,24 @@ namespace Shipwright
     {
         public static string Mode = "hoverboard";
         public static string Match = "ride";
+        public static float Lift = 0.30f;
+        public static bool Bob = true;
+    }
+
+    /// <summary>Tiny vertical idle so the parked model reads as floating.</summary>
+    public sealed class HoverBob : MonoBehaviour
+    {
+        public HoverBob(IntPtr ptr) : base(ptr) { }
+
+        public float BaseY;
+        private float _phase;
+
+        private void Update()
+        {
+            _phase += Time.deltaTime * 2.1f;
+            var p = transform.localPosition;
+            transform.localPosition = new Vector3(p.x, BaseY + Mathf.Sin(_phase) * 0.025f, p.z);
+        }
     }
 
     public static class VehicleModelPatch
@@ -145,9 +173,16 @@ namespace Shipwright
 
                 var t = built.transform;
                 t.SetParent(parent, false);
-                t.localPosition = lpos;
+                t.localPosition = lpos + Vector3.up * Settings.Lift;
                 t.localRotation = lrot;
                 t.localScale = lscale;
+
+                if (Settings.Bob)
+                {
+                    var bob = built.AddComponent(Il2CppType.Of<HoverBob>()).TryCast<HoverBob>();
+                    if (bob != null) bob.BaseY = t.localPosition.y;
+                }
+                ShipwrightPlugin.L.LogInfo($"hover look: lift={Settings.Lift:F2} m bob={Settings.Bob}");
 
                 if (vanilla != null) UnityEngine.Object.Destroy(vanilla);
                 __result = built;
