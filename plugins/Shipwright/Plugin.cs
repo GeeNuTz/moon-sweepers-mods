@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "1.4.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "1.5.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -69,7 +69,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 1.4.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 1.5.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -160,17 +160,9 @@ namespace Shipwright
                 var host = vanilla != null ? vanilla.transform : parent;
                 if (host == null) { ShipwrightPlugin.L.LogWarning("no host transform for the model"); return; }
 
-                var built = string.Equals(Settings.Mode, "bike", StringComparison.OrdinalIgnoreCase)
-                    ? BuildBike(__instance, host)
-                    : BuildHoverboard(__instance, host);
-
-                var t = built.transform;
-                t.SetParent(host, false);
-                t.localPosition = new Vector3(0f, Settings.Lift, 0f);
-                t.localRotation = Quaternion.identity;
-                t.localScale = Vector3.one;
-
-                int hidden = 0, shown = 0;
+                // Hide the vanilla renderers FIRST: once our body is a child of this
+                // object, GetComponentsInChildren would find ours too and switch them off.
+                int hidden = 0;
                 if (vanilla != null)
                 {
                     var renderers = vanilla.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true);
@@ -182,10 +174,23 @@ namespace Shipwright
                         hidden++;
                     }
                 }
+
+                var built = string.Equals(Settings.Mode, "bike", StringComparison.OrdinalIgnoreCase)
+                    ? BuildBike(__instance, host)
+                    : BuildHoverboard(__instance, host);
+
+                var t = built.transform;
+                t.SetParent(host, false);
+                t.localPosition = new Vector3(0f, Settings.Lift, 0f);
+                t.localRotation = Quaternion.identity;
+                t.localScale = Vector3.one;
+
+                int shown = 0;
                 foreach (var r in built.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true))
                 {
                     var rr = r.TryCast<Renderer>();
                     if (rr == null) continue;
+                    rr.enabled = true;
                     if (rr.material == null || rr.material.shader == null)
                     {
                         var sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Sprites/Default");
