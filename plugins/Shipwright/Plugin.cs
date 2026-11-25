@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "1.7.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "1.9.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -43,7 +43,7 @@ namespace Shipwright
             _match = Config.Bind("Model", "MatchName", "ride",
                 "Catalogue name (case-insensitive substring) of the vehicle whose model is replaced.");
 
-            _lift = Config.Bind("Model", "HoverLift", 0.05f,
+            _lift = Config.Bind("Model", "HoverLift", 0.0f,
                 "Metres the body is raised above the vehicle's own origin. This is a look: the physics is still the base vehicle's.");
             _bob = Config.Bind("Model", "Bob", true, "Idle bob so it reads as hovering.");
             _speed = Config.Bind("Ride", "SpeedMultiplier", 2.2f, "Multiplies the base vehicle's catalogue speed.");
@@ -75,7 +75,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 1.7.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 1.9.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -88,7 +88,7 @@ namespace Shipwright
     {
         public static string Mode = "hoverboard";
         public static string Match = "ride";
-        public static float Lift = 0.05f;
+        public static float Lift = 0.0f;
         public static bool Bob = true;
         public static float SpeedMultiplier = 2.2f;
         public static bool NoClean = true;
@@ -107,6 +107,49 @@ namespace Shipwright
         private float _lastScroll;
         private Vector3 _exhaustBase = Vector3.one;
         private bool _captured;
+        private bool _fitted;
+
+        private float _nextFit;
+        private static readonly Color PadWhite = new Color(0.9f, 0.95f, 1f);
+
+        /// <summary>
+        /// Puts the deck under the rider's feet by measuring both, instead of assuming
+        /// a height. Runs about twice a second and only while the rider is close.
+        /// </summary>
+        private void AutoFit()
+        {
+            if (_fitted) return;
+            if (Time.time < _nextFit) return;
+            _nextFit = Time.time + 0.5f;
+
+            try
+            {
+                var visuals = UnityEngine.Object.FindObjectsOfType(Il2CppType.Of<MoonPlayerVisual>());
+                if (visuals == null || visuals.Length == 0) return;
+                var visual = visuals[0].TryCast<MoonPlayerVisual>();
+                if (visual == null) return;
+
+                var player = visual.transform;
+                var deck = transform;
+                float distance = Vector3.Distance(player.position, deck.position);
+                if (distance > 3f) return;          // not on the bike; leave the height alone
+
+                // Deck top in the vehicle's local space.
+                float deckTop = deck.localPosition.y + 0.045f;
+                float feet = deck.parent != null ? deck.parent.InverseTransformPoint(player.position).y : player.position.y;
+
+                float delta = feet - deckTop;
+                if (Mathf.Abs(delta) < 0.05f) { _fitted = true; ShipwrightPlugin.L.LogInfo($"auto-fit settled at lift {BaseY:F2}"); return; }
+
+                if (Mathf.Abs(delta) > 0.02f && Mathf.Abs(delta) < 1.5f)
+                {
+                    BaseY += delta * 0.5f;          // converge without snapping
+                    Settings.Lift = BaseY;
+                    ShipwrightPlugin.L.LogInfo($"auto-fit: feet={feet:F2} deckTop={deckTop:F2} delta={delta:F2} -> lift {BaseY:F2}");
+                }
+            }
+            catch { }
+        }
 
         private void Update()
         {
@@ -124,11 +167,14 @@ namespace Shipwright
                         _lastScroll = scroll;
                         Settings.Lift = Mathf.Clamp(Settings.Lift + Mathf.Sign(scroll) * 0.05f, 0f, 1.5f);
                         BaseY = Settings.Lift;
-                        ShipwrightPlugin.L.LogInfo($"hover height {Settings.Lift:F2} m");
+                        _fitted = false;
+                        ShipwrightPlugin.L.LogInfo($"hover height {Settings.Lift:F2} m (manual)");
                     }
                 }
             }
             catch { }
+
+            AutoFit();
 
             var p = transform.localPosition;
             transform.localPosition = new Vector3(p.x, BaseY + Mathf.Sin(_phase) * 0.025f, p.z);
@@ -230,6 +276,33 @@ namespace Shipwright
                 var host = vanilla != null ? vanilla.transform : parent;
                 if (host == null) { ShipwrightPlugin.L.LogWarning("no host transform for the model"); return; }
 
+                // Measure the game's own model first: the body is sized to it.
+                Vector3 vanillaSize = Vector3.zero;
+                float vanillaBase = 0f;
+                if (vanilla != null)
+                {
+                    try
+                    {
+                        bool first = true;
+                        var b = default(Bounds);
+                        var hs = host.lossyScale;
+                        foreach (var r in vanilla.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true))
+                        {
+                            var rr = r.TryCast<Renderer>();
+                            if (rr == null) continue;
+                            if (first) { b = rr.bounds; first = false; }
+                            else b.Encapsulate(rr.bounds);
+                        }
+                        if (!first)
+                        {
+                            vanillaSize = new Vector3(b.size.x / Mathf.Max(0.01f, hs.x), b.size.y / Mathf.Max(0.01f, hs.y), b.size.z / Mathf.Max(0.01f, hs.z));
+                            vanillaBase = (b.min.y - host.position.y) / Mathf.Max(0.01f, hs.y);
+                            ShipwrightPlugin.L.LogInfo($"vanilla bounds on kind {index}: size=({vanillaSize.x:F2}, {vanillaSize.y:F2}, {vanillaSize.z:F2}) baseY={vanillaBase:F2}");
+                        }
+                    }
+                    catch (Exception e) { ShipwrightPlugin.L.LogWarning("bounds failed: " + e.Message); }
+                }
+
                 // Hide the vanilla renderers FIRST: once our body is a child of this
                 // object, GetComponentsInChildren would find ours too and switch them off.
                 int hidden = 0;
@@ -251,9 +324,20 @@ namespace Shipwright
 
                 var t = built.transform;
                 t.SetParent(host, false);
-                t.localPosition = new Vector3(0f, Settings.Lift, 0f);
                 t.localRotation = Quaternion.identity;
-                t.localScale = Vector3.one;
+
+                // Our reference body is 0.74 wide and 2.0 long; scale it to the real
+                // vehicle, keeping vertical scale at 1 so the deck stays a deck.
+                float sx = 1f, sz = 1f;
+                if (vanillaSize.x > 0.1f && vanillaSize.z > 0.1f)
+                {
+                    sx = Mathf.Clamp(vanillaSize.x * 0.92f / 0.74f, 0.6f, 2.0f);
+                    sz = Mathf.Clamp(vanillaSize.z * 0.92f / 2.00f, 0.6f, 2.0f);
+                }
+                t.localScale = new Vector3(sx, 1f, sz);
+                // Deck top (0.045 * 1) sits on the vehicle's base plate.
+                t.localPosition = new Vector3(0f, vanillaBase + Settings.Lift + 0.05f, 0f);
+                ShipwrightPlugin.L.LogInfo($"body scaled to vehicle: x{sx:F2} z{sz:F2}, deck y={t.localPosition.y:F2}");
 
                 int shown = 0;
                 foreach (var r in built.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true))
