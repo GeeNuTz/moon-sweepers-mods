@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "1.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "1.2.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -59,7 +59,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 1.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 1.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -203,34 +203,60 @@ namespace Shipwright
         // ---------------------------------------------------------------- models
         private static GameObject BuildHoverboard(MoonPrototypeModels m, Transform parent)
         {
-            var root = new GameObject("Hoverboard");
+            var root = new GameObject("HoverBike");
             root.transform.SetParent(parent, false);
 
-            var deck = Mat(m, new Color(0.12f, 0.10f, 0.16f));      // dark deck
-            var trim = Mat(m, new Color(0.10f, 0.85f, 1.00f));      // cyan trim
-            var grip = Mat(m, new Color(0.05f, 0.05f, 0.06f));      // grip tape
-            var glow = Mat(m, new Color(0.35f, 0.95f, 1.00f));      // underside glow
+            var deck   = Mat(m, new Color(0.13f, 0.14f, 0.17f));   // deck / chassis
+            var trim   = Mat(m, new Color(1.00f, 0.55f, 0.10f));   // ride-on sweeper orange
+            var cyan   = Mat(m, new Color(0.10f, 0.85f, 1.00f));   // accent
+            var seatM  = Mat(m, new Color(0.05f, 0.05f, 0.06f));   // seat vinyl
+            var metal  = Mat(m, new Color(0.72f, 0.74f, 0.78f));   // column / handles
+            var glow   = Mat(m, new Color(0.35f, 0.95f, 1.00f));   // underside glow
 
-            // Deck: a wide, low slab with a kicked nose and tail.
-            Part(root.transform, "Deck", PrimitiveType.Cube, new Vector3(0f, 0f, 0f), new Vector3(0.72f, 0.08f, 1.60f), deck);
-            Part(root.transform, "Nose", PrimitiveType.Cube, new Vector3(0f, 0.045f, 0.86f), new Vector3(0.58f, 0.06f, 0.22f), trim);
-            Part(root.transform, "Tail", PrimitiveType.Cube, new Vector3(0f, 0.045f, -0.86f), new Vector3(0.58f, 0.06f, 0.22f), trim);
-            Part(root.transform, "GripL", PrimitiveType.Cube, new Vector3(-0.22f, 0.05f, 0f), new Vector3(0.20f, 0.02f, 1.30f), grip);
-            Part(root.transform, "GripR", PrimitiveType.Cube, new Vector3(0.22f, 0.05f, 0f), new Vector3(0.20f, 0.02f, 1.30f), grip);
-            Part(root.transform, "StripL", PrimitiveType.Cube, new Vector3(-0.34f, 0.05f, 0f), new Vector3(0.03f, 0.02f, 1.45f), trim);
-            Part(root.transform, "StripR", PrimitiveType.Cube, new Vector3(0.34f, 0.05f, 0f), new Vector3(0.03f, 0.02f, 1.45f), trim);
+            // Chassis: a longer deck than a skateboard, so the seat and column have room.
+            Part(root.transform, "Deck",  PrimitiveType.Cube, new Vector3(0f, 0f, 0f),      new Vector3(0.74f, 0.09f, 2.00f), deck);
+            Part(root.transform, "Spine", PrimitiveType.Cube, new Vector3(0f, 0.06f, 0f),   new Vector3(0.22f, 0.06f, 1.70f), trim);
+            Part(root.transform, "Nose",  PrimitiveType.Cube, new Vector3(0f, 0.05f, 1.02f), new Vector3(0.60f, 0.07f, 0.24f), trim);
+            Part(root.transform, "Tail",  PrimitiveType.Cube, new Vector3(0f, 0.05f, -1.02f), new Vector3(0.60f, 0.07f, 0.24f), trim);
+            Part(root.transform, "StripL", PrimitiveType.Cube, new Vector3(-0.35f, 0.05f, 0f), new Vector3(0.03f, 0.02f, 1.85f), cyan);
+            Part(root.transform, "StripR", PrimitiveType.Cube, new Vector3(0.35f, 0.05f, 0f),  new Vector3(0.03f, 0.02f, 1.85f), cyan);
 
-            // Hover pads: two flattened cylinders with a glowing disc under each.
-            foreach (var z in new[] { -0.52f, 0.52f })
+            // Hover pads + glow discs.
+            foreach (var z in new[] { -0.62f, 0.62f })
             {
-                var pad = Part(root.transform, "Pad", PrimitiveType.Cylinder, new Vector3(0f, -0.09f, z), new Vector3(0.34f, 0.03f, 0.34f), deck);
-                pad.transform.localRotation = Quaternion.identity;
-                Part(root.transform, "PadGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.12f, z), new Vector3(0.30f, 0.008f, 0.30f), glow);
+                Part(root.transform, "Pad", PrimitiveType.Cylinder, new Vector3(0f, -0.10f, z), new Vector3(0.36f, 0.03f, 0.36f), deck);
+                Part(root.transform, "PadGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.135f, z), new Vector3(0.31f, 0.008f, 0.31f), glow);
             }
 
-            // Standing foot plates and a grab bar so it reads as rideable at a glance.
-            Part(root.transform, "FootL", PrimitiveType.Cube, new Vector3(-0.20f, 0.075f, 0.10f), new Vector3(0.24f, 0.03f, 0.42f), grip);
-            Part(root.transform, "FootR", PrimitiveType.Cube, new Vector3(0.20f, 0.075f, 0.10f), new Vector3(0.24f, 0.03f, 0.42f), grip);
+            // Seat: cushion plus a low backrest, like the ride-on sweeper.
+            Part(root.transform, "SeatBase", PrimitiveType.Cube, new Vector3(0f, 0.24f, -0.52f), new Vector3(0.46f, 0.06f, 0.52f), deck);
+            Part(root.transform, "SeatCushion", PrimitiveType.Cube, new Vector3(0f, 0.30f, -0.52f), new Vector3(0.44f, 0.10f, 0.46f), seatM);
+            Part(root.transform, "SeatBack", PrimitiveType.Cube, new Vector3(0f, 0.44f, -0.74f), new Vector3(0.44f, 0.30f, 0.08f), seatM);
+
+            // Steering column, tilted back toward the rider.
+            var column = Part(root.transform, "Column", PrimitiveType.Cube, new Vector3(0f, 0.42f, 0.66f), new Vector3(0.07f, 0.62f, 0.07f), metal);
+            column.transform.localRotation = Quaternion.Euler(-18f, 0f, 0f);
+
+            // Steering wheel: a flattened disc standing vertical, with two grip handles.
+            var wheelRoot = new GameObject("Wheel");
+            wheelRoot.transform.SetParent(root.transform, false);
+            wheelRoot.transform.localPosition = new Vector3(0f, 0.74f, 0.56f);
+            wheelRoot.transform.localRotation = Quaternion.Euler(-18f, 0f, 0f);
+
+            var disc = Part(wheelRoot.transform, "WheelDisc", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.34f, 0.02f, 0.34f), trim);
+            disc.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);   // face the rider
+            var hub = Part(wheelRoot.transform, "Hub", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.10f, 0.03f, 0.10f), metal);
+            hub.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+
+            foreach (var x in new[] { -0.30f, 0.30f })
+            {
+                var grip = Part(wheelRoot.transform, "Grip", PrimitiveType.Cylinder, new Vector3(x, 0f, 0f), new Vector3(0.06f, 0.09f, 0.06f), seatM);
+                grip.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);   // along X, like a handlebar grip
+            }
+
+            // Foot plates.
+            Part(root.transform, "FootL", PrimitiveType.Cube, new Vector3(-0.22f, 0.065f, 0.20f), new Vector3(0.24f, 0.02f, 0.34f), seatM);
+            Part(root.transform, "FootR", PrimitiveType.Cube, new Vector3(0.22f, 0.065f, 0.20f), new Vector3(0.24f, 0.02f, 0.34f), seatM);
 
             return root;
         }
