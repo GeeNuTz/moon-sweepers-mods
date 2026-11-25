@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "2.5.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "3.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -89,7 +89,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 2.5.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 3.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -486,12 +486,36 @@ namespace Shipwright
                     }
                 }
 
-                var built = string.Equals(Settings.Mode, "bike", StringComparison.OrdinalIgnoreCase)
-                    ? BuildBike(__instance, host)
-                    : BuildHoverboard(__instance, host);
+                // Prefer a real OBJ through Moon Framework (its AttachModel is documented
+                // for vehicles): a smooth mesh instead of stacked primitives.
+                GameObject built = null;
+                try
+                {
+                    var obj = System.IO.Path.Combine(Paths.PluginPath, "Shipwright", "hovercraft.obj");
+                    var mf = Type.GetType("MoonFramework.Moon, MoonFramework");
+                    var attach = mf?.GetMethod("AttachModel");
+                    if (attach != null && System.IO.File.Exists(obj))
+                    {
+                        built = attach.Invoke(null, new object[] { host, obj, null }) as GameObject;
+                        if (built != null)
+                        {
+                            built.name = "Hovercraft";
+                            ShipwrightPlugin.L.LogInfo($"OBJ model attached via MoonFramework: {obj}");
+                        }
+                    }
+                    else if (attach == null) ShipwrightPlugin.L.LogInfo("MoonFramework not present — using primitive body");
+                }
+                catch (Exception e) { ShipwrightPlugin.L.LogWarning("OBJ attach failed: " + e.Message); }
+
+                if (built == null)
+                {
+                    built = string.Equals(Settings.Mode, "bike", StringComparison.OrdinalIgnoreCase)
+                        ? BuildBike(__instance, host)
+                        : BuildHoverboard(__instance, host);
+                }
 
                 var t = built.transform;
-                t.SetParent(host, false);
+                if (t.parent != host) t.SetParent(host, false);
                 t.localRotation = Quaternion.identity;
 
                 // Our reference body is 0.74 wide and 2.0 long; scale it to the real

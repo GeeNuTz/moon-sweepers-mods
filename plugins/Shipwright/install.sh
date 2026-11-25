@@ -13,6 +13,7 @@ DEST="$GAME/BepInEx/plugins/Shipwright"
 mkdir -p "$DEST"
 rm -f "$DEST"/Shipwright.dll "$DEST"/Shipwright.pdb
 cp "$DLL" "$DEST/Shipwright.dll"
+for a in "$HERE"/assets/hovercraft.obj "$HERE"/assets/hovercraft.mtl; do [ -f "$a" ] && cp "$a" "$DEST/"; done
 
 echo "installed: $DEST/Shipwright.dll"
 echo "log:       $GAME/BepInEx/LogOutput.log"
