@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "1.3.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "1.4.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -69,7 +69,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 1.3.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 1.4.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -145,7 +145,9 @@ namespace Shipwright
             return _target;
         }
 
-        // Harmony postfix: vanilla model exists, copy its placement, swap the mesh.
+        // Harmony postfix: keep the game's model object (the vehicle holds references to
+        // its children), hide its renderers, and hang our body on it. Destroying the
+        // vanilla root made the whole vehicle render as nothing.
         public static void Postfix(MoonPrototypeModels __instance, int index, Transform parent, ref GameObject __result)
         {
             if (!_resolved) { _resolved = true; ResolveTarget(); }
@@ -155,38 +157,50 @@ namespace Shipwright
             try
             {
                 var vanilla = __result;
-                var lpos = Vector3.zero;
-                var lrot = Quaternion.identity;
-                var lscale = Vector3.one;
-                if (vanilla != null)
-                {
-                    var vt = vanilla.transform;
-                    lpos = vt.localPosition;
-                    lrot = vt.localRotation;
-                    lscale = vt.localScale;
-                    ShipwrightPlugin.L.LogInfo($"vanilla model [{_target}] pos={lpos} rot={lrot.eulerAngles} scale={lscale} children={vt.childCount}");
-                }
+                var host = vanilla != null ? vanilla.transform : parent;
+                if (host == null) { ShipwrightPlugin.L.LogWarning("no host transform for the model"); return; }
 
                 var built = string.Equals(Settings.Mode, "bike", StringComparison.OrdinalIgnoreCase)
-                    ? BuildBike(__instance, parent)
-                    : BuildHoverboard(__instance, parent);
+                    ? BuildBike(__instance, host)
+                    : BuildHoverboard(__instance, host);
 
                 var t = built.transform;
-                t.SetParent(parent, false);
-                t.localPosition = lpos + Vector3.up * Settings.Lift;
-                t.localRotation = lrot;
-                t.localScale = lscale;
+                t.SetParent(host, false);
+                t.localPosition = new Vector3(0f, Settings.Lift, 0f);
+                t.localRotation = Quaternion.identity;
+                t.localScale = Vector3.one;
+
+                int hidden = 0, shown = 0;
+                if (vanilla != null)
+                {
+                    var renderers = vanilla.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true);
+                    foreach (var r in renderers)
+                    {
+                        var rr = r.TryCast<Renderer>();
+                        if (rr == null) continue;
+                        rr.enabled = false;
+                        hidden++;
+                    }
+                }
+                foreach (var r in built.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true))
+                {
+                    var rr = r.TryCast<Renderer>();
+                    if (rr == null) continue;
+                    if (rr.material == null || rr.material.shader == null)
+                    {
+                        var sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Sprites/Default");
+                        rr.material = new Material(sh) { color = new Color(0.8f, 0.8f, 0.85f) };
+                    }
+                    shown++;
+                }
 
                 if (Settings.Bob)
                 {
                     var bob = built.AddComponent(Il2CppType.Of<HoverBob>()).TryCast<HoverBob>();
-                    if (bob != null) bob.BaseY = t.localPosition.y;
+                    if (bob != null) bob.BaseY = Settings.Lift;
                 }
-                ShipwrightPlugin.L.LogInfo($"hover look: lift={Settings.Lift:F2} m bob={Settings.Bob}");
 
-                if (vanilla != null) UnityEngine.Object.Destroy(vanilla);
-                __result = built;
-                ShipwrightPlugin.L.LogInfo($"replaced model for kind {index} with '{Settings.Mode}'");
+                ShipwrightPlugin.L.LogInfo($"hover body on kind {index}: parts={built.transform.childCount} renderers={shown} vanillaRenderersHidden={hidden} lift={Settings.Lift:F2}");
             }
             catch (Exception e)
             {
