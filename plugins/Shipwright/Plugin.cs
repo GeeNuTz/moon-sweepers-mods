@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "2.4.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "2.5.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -89,7 +89,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 2.4.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 2.5.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -128,6 +128,7 @@ namespace Shipwright
 
         private float _phase;
         private float _scrollAcc;
+        private bool _mouseLogged;
         private Vector3 _exhaustBase = Vector3.one;
         private bool _captured;
         private bool _fitted;
@@ -192,7 +193,7 @@ namespace Shipwright
 
                 var anchor = transform.parent != null ? transform.parent : transform;
                 float dist = Vector3.Distance(pv.transform.position, anchor.position);
-                if (dist > 6f) return;                      // he is somewhere else entirely
+                if (dist > 1.4f) return;                    // only align when he is standing on it
 
                 var local = anchor.InverseTransformDirection(pv.transform.position - anchor.position);
                 float seatZ = -0.42f * transform.localScale.z;
@@ -232,11 +233,32 @@ namespace Shipwright
             catch { }
             if (float.IsPositiveInfinity(dist)) return;
 
-            float target = Mathf.Max(0.35f, Settings.Lift + 0.35f);
+            float target = Mathf.Clamp(0.35f + Settings.Lift, 0.25f, 1.6f);
             float error = target - dist;
             var v = _rb.linearVelocity;
             float vy = Mathf.Clamp(error * 2.5f, -5f, 5f);
-            _rb.linearVelocity = new Vector3(v.x, vy, v.z);
+            // Propulsion: a floating vehicle gets no wheel traction, so drive it directly.
+            Vector3 flat = new Vector3(v.x, 0f, v.z);
+            try
+            {
+                var move = Keys2.ReadMove();
+                var cam = Camera.main;
+                if (cam != null && move.sqrMagnitude > 0.01f)
+                {
+                    var fwd = cam.transform.forward; fwd.y = 0f; fwd.Normalize();
+                    var right = cam.transform.right; right.y = 0f; right.Normalize();
+                    var want = fwd * move.y + right * move.x;
+                    if (want.sqrMagnitude > 1f) want.Normalize();
+                    flat = want * (Settings.TargetKmh / 3.6f);
+                }
+                else if (move.sqrMagnitude <= 0.01f)
+                {
+                    flat *= 0.92f;
+                }
+            }
+            catch { }
+
+            _rb.linearVelocity = new Vector3(flat.x, vy, flat.z);
         }
 
         private void Update()
@@ -252,6 +274,7 @@ namespace Shipwright
                 {
                     // Mouse scroll arrives as an accumulated delta, not a per-notch value:
                     // step once per 120 units so a single notch moves 5 cm.
+                    if (!_mouseLogged) { _mouseLogged = true; ShipwrightPlugin.L.LogInfo("mouse: " + (mouse != null ? mouse.displayName : "null")); }
                     var delta = mouse.scroll.ReadValue().y;
                     if (Mathf.Abs(delta) > 0.01f) _scrollAcc += delta;
 
@@ -259,7 +282,7 @@ namespace Shipwright
                     {
                         int notches = (int)Mathf.Sign(_scrollAcc);
                         _scrollAcc = 0f;
-                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.25f, 0f, 5f);
+                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.10f, 0f, 1.2f);
                         BaseY = Settings.Lift;
                         _fitted = true;                 // manual wins; stop auto-fitting
                         ShipwrightPlugin.L.LogInfo($"hover height {Settings.Lift:F2} m (manual)");
@@ -430,6 +453,22 @@ namespace Shipwright
                         }
                     }
                     catch (Exception e) { ShipwrightPlugin.L.LogWarning("bounds failed: " + e.Message); }
+                }
+
+                // The vanilla model also carries colliders; with its renderers hidden they
+                // are an invisible box the player walks into. Disable them on the model
+                // (the vehicle's own colliders live on its root, not on the model).
+                if (Settings.NoClean && vanilla != null)
+                {
+                    int cols = 0;
+                    foreach (var c in vanilla.GetComponentsInChildren(Il2CppType.Of<Collider>(), true))
+                    {
+                        var cc = c.TryCast<Collider>();
+                        if (cc == null) continue;
+                        cc.enabled = false;
+                        cols++;
+                    }
+                    ShipwrightPlugin.L.LogInfo($"model colliders disabled: {cols}");
                 }
 
                 // Hide the vanilla renderers FIRST: once our body is a child of this
@@ -684,6 +723,27 @@ namespace Shipwright
             }
 
             return root;
+        }
+    }
+}
+
+namespace Shipwright
+{
+    internal static class Keys2
+    {
+        internal static UnityEngine.Vector2 ReadMove()
+        {
+            try
+            {
+                var asset = UnityEngine.InputSystem.InputSystem.actions;
+                if (asset == null) return UnityEngine.Vector2.zero;
+                var action = asset.FindAction("Player/Move");
+                if (action == null) return UnityEngine.Vector2.zero;
+                var boxed = action.ReadValueAsObject();
+                if (boxed == null) return UnityEngine.Vector2.zero;
+                return boxed.Unbox<UnityEngine.Vector2>();
+            }
+            catch { return UnityEngine.Vector2.zero; }
         }
     }
 }
