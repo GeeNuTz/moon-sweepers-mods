@@ -105,7 +105,7 @@ namespace Shipwright
                 if (kv.Value != null && kv.Value.ToLowerInvariant().Contains(want))
                 {
                     _target = kv.Key;
-                    ShipwrightPlugin.L.LogInfo($"model target resolved: kind {_target} = '{kv.Value}'");
+                    ShipwrightPlugin.L.LogInfo($"model target resolved: index {_target} = '{kv.Value}'");
                     return _target;
                 }
             }
@@ -115,19 +115,19 @@ namespace Shipwright
         }
 
         // Harmony prefix: true = run the original, false = use __result.
-        public static bool Prefix(MoonPrototypeModels __instance, int kind, Transform parent, ref GameObject __result)
+        public static bool Prefix(MoonPrototypeModels __instance, int index, Transform parent, ref GameObject __result)
         {
             try
             {
                 if (!_resolved) { _resolved = true; ResolveTarget(); }
-                if (_target < 0 || kind != _target) return true;
+                if (_target < 0 || index != _target) return true;
                 if (string.Equals(Settings.Mode, "off", StringComparison.OrdinalIgnoreCase)) return true;
 
                 __result = string.Equals(Settings.Mode, "bike", StringComparison.OrdinalIgnoreCase)
                     ? BuildBike(__instance, parent)
                     : BuildHoverboard(__instance, parent);
 
-                ShipwrightPlugin.L.LogInfo($"replaced model for kind {kind} with '{Settings.Mode}'");
+                ShipwrightPlugin.L.LogInfo($"replaced model for kind {index} with '{Settings.Mode}'");
                 return false;
             }
             catch (Exception e)
