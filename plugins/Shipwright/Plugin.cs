@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "1.5.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "1.6.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -33,6 +33,8 @@ namespace Shipwright
         private static ConfigEntry<string> _match;
         private static ConfigEntry<float> _lift;
         private static ConfigEntry<bool> _bob;
+        private static ConfigEntry<float> _speed;
+        private static ConfigEntry<bool> _noClean;
 
         public override void Load()
         {
@@ -44,11 +46,15 @@ namespace Shipwright
             _lift = Config.Bind("Model", "HoverLift", 0.30f,
                 "Metres the body is raised above the vehicle's own origin. This is a look: the physics is still the base vehicle's.");
             _bob = Config.Bind("Model", "Bob", true, "Idle bob so it reads as hovering.");
+            _speed = Config.Bind("Ride", "SpeedMultiplier", 2.2f, "Multiplies the base vehicle's catalogue speed.");
+            _noClean = Config.Bind("Ride", "DisableCleaning", true, "Turn off the sweeper's cleaning parts so it is a ride, not a sweeper.");
 
             Settings.Mode = _mode.Value;
             Settings.Match = _match.Value;
             Settings.Lift = _lift.Value;
             Settings.Bob = _bob.Value;
+            Settings.SpeedMultiplier = _speed.Value;
+            Settings.NoClean = _noClean.Value;
 
             // Log the catalogue up front so the config can name a vehicle we actually have.
             VehicleModelPatch.DumpCatalogue();
@@ -69,7 +75,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 1.5.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 1.6.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -84,6 +90,8 @@ namespace Shipwright
         public static string Match = "ride";
         public static float Lift = 0.30f;
         public static bool Bob = true;
+        public static float SpeedMultiplier = 2.2f;
+        public static bool NoClean = true;
     }
 
     /// <summary>Tiny vertical idle so the parked model reads as floating.</summary>
@@ -92,13 +100,50 @@ namespace Shipwright
         public HoverBob(IntPtr ptr) : base(ptr) { }
 
         public float BaseY;
+        public Transform ExhaustA;
+        public Transform ExhaustB;
+
         private float _phase;
+        private float _lastScroll;
 
         private void Update()
         {
             _phase += Time.deltaTime * 2.1f;
+
+            // Hover height on the scroll wheel.
+            try
+            {
+                var mouse = UnityEngine.InputSystem.Mouse.current;
+                if (mouse != null)
+                {
+                    var scroll = mouse.scroll.ReadValue().y;
+                    if (Mathf.Abs(scroll) > 0.01f && Mathf.Abs(scroll - _lastScroll) > 0.01f)
+                    {
+                        _lastScroll = scroll;
+                        Settings.Lift = Mathf.Clamp(Settings.Lift + Mathf.Sign(scroll) * 0.05f, 0f, 1.5f);
+                        BaseY = Settings.Lift;
+                        ShipwrightPlugin.L.LogInfo($"hover height {Settings.Lift:F2} m");
+                    }
+                }
+            }
+            catch { }
+
             var p = transform.localPosition;
             transform.localPosition = new Vector3(p.x, BaseY + Mathf.Sin(_phase) * 0.025f, p.z);
+
+            // Exhaust plume grows with speed.
+            float speed = 0f;
+            try
+            {
+                var rb = GetComponentInParent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                if (rb != null) speed = rb.linearVelocity.magnitude;
+            }
+            catch { }
+            float t = Mathf.Clamp01(speed / 16f);
+            float flicker = 1f + Mathf.Sin(_phase * 6f) * 0.12f;
+            var s = new Vector3(0.9f, (0.5f + t * 3.4f) * flicker, 0.9f);
+            if (ExhaustA != null) ExhaustA.localScale = s;
+            if (ExhaustB != null) ExhaustB.localScale = s;
         }
     }
 
@@ -126,6 +171,20 @@ namespace Shipwright
             catch (Exception e) { ShipwrightPlugin.L.LogError("catalogue dump failed: " + e.Message); }
         }
 
+        private static void ApplySpeed()
+        {
+            try
+            {
+                var items = MoonPrototypeCatalog.Vehicles;
+                var it = items[_target];
+                if (it == null) return;
+                var before = it.speed;
+                it.speed = before * Settings.SpeedMultiplier;
+                ShipwrightPlugin.L.LogInfo($"speed of '{it.name}': {before} -> {it.speed} (x{Settings.SpeedMultiplier})");
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogError("speed scaling failed: " + e.Message); }
+        }
+
         private static int ResolveTarget()
         {
             if (_target >= 0) return _target;
@@ -137,6 +196,7 @@ namespace Shipwright
                 {
                     _target = kv.Key;
                     ShipwrightPlugin.L.LogInfo($"model target resolved: index {_target} = '{kv.Value}'");
+                    ApplySpeed();
                     return _target;
                 }
             }
@@ -199,10 +259,32 @@ namespace Shipwright
                     shown++;
                 }
 
+                if (Settings.NoClean && vanilla != null)
+                {
+                    int off = 0;
+                    var vehicleRoot = vanilla.transform.parent != null ? vanilla.transform.parent : vanilla.transform;
+                    foreach (var c in vehicleRoot.GetComponentsInChildren(Il2CppType.Of<Component>(), true))
+                    {
+                        var cc = c.TryCast<Component>();
+                        if (cc == null) continue;
+                        var n = cc.GetType().Name;
+                        if (n.Contains("Sweep") || n.Contains("Brush") || n.Contains("Clean"))
+                        {
+                            if (cc.TryCast<Behaviour>() is Behaviour b) { b.enabled = false; off++; }
+                        }
+                    }
+                    ShipwrightPlugin.L.LogInfo($"cleaning components disabled: {off}");
+                }
+
                 if (Settings.Bob)
                 {
                     var bob = built.AddComponent(Il2CppType.Of<HoverBob>()).TryCast<HoverBob>();
-                    if (bob != null) bob.BaseY = Settings.Lift;
+                    if (bob != null)
+                    {
+                        bob.BaseY = Settings.Lift;
+                        bob.ExhaustA = t.Find("ExhaustA");
+                        bob.ExhaustB = t.Find("ExhaustB");
+                    }
                 }
 
                 ShipwrightPlugin.L.LogInfo($"hover body on kind {index}: parts={built.transform.childCount} renderers={shown} vanillaRenderersHidden={hidden} lift={Settings.Lift:F2}");
@@ -292,7 +374,7 @@ namespace Shipwright
             column.transform.localRotation = Quaternion.Euler(-18f, 0f, 0f);
 
             // Steering wheel: a flattened disc standing vertical, with two grip handles.
-            var wheelRoot = new GameObject("Wheel");
+            var wheelRoot = new GameObject("SteerWheel");
             wheelRoot.transform.SetParent(root.transform, false);
             wheelRoot.transform.localPosition = new Vector3(0f, 0.74f, 0.56f);
             wheelRoot.transform.localRotation = Quaternion.Euler(-18f, 0f, 0f);
@@ -306,6 +388,13 @@ namespace Shipwright
             {
                 var grip = Part(wheelRoot.transform, "Grip", PrimitiveType.Cylinder, new Vector3(x, 0f, 0f), new Vector3(0.06f, 0.09f, 0.06f), seatM);
                 grip.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);   // along X, like a handlebar grip
+            }
+
+            // Exhaust: two plumes under the tail, scaled by speed at runtime.
+            foreach (var x in new[] { -0.17f, 0.17f })
+            {
+                var name = x < 0 ? "ExhaustA" : "ExhaustB";
+                Part(root.transform, name, PrimitiveType.Cylinder, new Vector3(x, -0.20f, -0.92f), new Vector3(0.11f, 0.10f, 0.11f), glow);
             }
 
             // Foot plates.
