@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "6.5.2")]
+    [BepInPlugin(PluginGuid, "Shipwright", "7.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -46,7 +46,7 @@ namespace Shipwright
         public override void Load()
         {
             L = Log;
-            _mode = Config.Bind("Model", "Mode", "hoverboard", "hoverboard | bike | off");
+            _mode = Config.Bind("Model", "Mode", "vehicle", "hoverboard | bike | off");
             _match = Config.Bind("Model", "MatchName", "ride",
                 "Catalogue name (case-insensitive substring) of the vehicle whose model is replaced.");
 
@@ -92,6 +92,17 @@ namespace Shipwright
             try
             {
                 var harmony = new Harmony(PluginGuid);
+                foreach (var name in new[] { "Heft", "StorageKg" })
+                {
+                    var m = AccessTools.Method(typeof(MoonPrototypeCatalog), name);
+                    if (m == null) { Log.LogWarning("MoonPrototypeCatalog." + name + " not found"); continue; }
+                    var fix = name == "Heft"
+                        ? AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.HeftPrefix))
+                        : AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.StoragePrefix));
+                    harmony.Patch(m, prefix: new HarmonyMethod(fix));
+                    Log.LogInfo("patched MoonPrototypeCatalog." + name + " for the new kind");
+                }
+
                 var render = AccessTools.Method(typeof(MoonGarageMenu), "Render");
                 if (render != null)
                 {
@@ -120,7 +131,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 6.5.2 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 7.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -565,11 +576,84 @@ namespace Shipwright
         // vanilla root made the whole vehicle render as nothing.
         private static bool _offerAdded;
 
+        private static Sprite _portrait;
+
+        /// <summary>UnityEngine.ImageConversion is a separate module here, so call it by reflection.</summary>
+        private static bool DecodePng(Texture2D tex, byte[] bytes)
+        {
+            try
+            {
+                var data = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>(bytes.Length);
+                for (int i = 0; i < bytes.Length; i++) data[i] = bytes[i];
+
+                foreach (var typeName in new[]
+                {
+                    "UnityEngine.ImageConversion, UnityEngine.ImageConversionModule",
+                    "UnityEngine.ImageConversionModule, UnityEngine.ImageConversionModule",
+                    "UnityEngine.ImageConversion, UnityEngine.CoreModule",
+                })
+                {
+                    var t = Type.GetType(typeName);
+                    var m = t?.GetMethod("LoadImage", new[] { typeof(Texture2D), typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>) });
+                    if (m == null) continue;
+                    var r = m.Invoke(null, new object[] { tex, data });
+                    if (r is bool ok && ok) { ShipwrightPlugin.L.LogInfo("portrait decoded via " + t.Name); return true; }
+                }
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogWarning("png decode failed: " + e.Message); }
+            return false;
+        }
+
+        internal static Sprite Portrait()
+        {
+            if (_portrait != null) return _portrait;
+            try
+            {
+                var path = AssetPath("vehicles_hovercraft.png");
+                if (!System.IO.File.Exists(path))
+                {
+                    ShipwrightPlugin.L.LogWarning("no portrait at " + path);
+                    return null;
+                }
+                var bytes = System.IO.File.ReadAllBytes(path);
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (!DecodePng(tex, bytes))
+                {
+                    ShipwrightPlugin.L.LogWarning("portrait did not decode");
+                    return null;
+                }
+                _portrait = Sprite.Create(tex, new Rect(0f, 0f, tex.width, tex.height), new Vector2(0.5f, 0.5f));
+                ShipwrightPlugin.L.LogInfo($"portrait loaded {tex.width}x{tex.height}");
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogWarning("portrait failed: " + e.Message); }
+            return _portrait;
+        }
+
+        // The catalogue indexes fixed tables by kind; a new kind has no entry.
+        public static bool HeftPrefix(int __0, ref float __result)
+        {
+            if (__0 != CustomIndex) return true;
+            __result = 260f;
+            return false;
+        }
+
+        public static bool StoragePrefix(int __0, ref double __result)
+        {
+            if (__0 != CustomIndex) return true;
+            __result = 0.0;
+            return false;
+        }
+
         /// <summary>Our entry has no portrait, so reuse the ride-on's picture for the card.</summary>
         public static bool RenderPrefix(int __0, ref Sprite __result)
         {
             if (CustomIndex < 0 || __0 != CustomIndex) return true;
-            try { __result = MoonGarageMenu.Render(1); }
+            try
+            {
+                var own = Portrait();
+                if (own != null) { __result = own; return false; }
+                __result = MoonGarageMenu.Render(1);
+            }
             catch (Exception e) { ShipwrightPlugin.L.LogWarning("portrait fallback failed: " + e.Message); __result = null; }
             return false;
         }
