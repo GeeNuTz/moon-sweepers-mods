@@ -92,6 +92,14 @@ namespace Shipwright
             try
             {
                 var harmony = new Harmony(PluginGuid);
+                var render = AccessTools.Method(typeof(MoonGarageMenu), "Render");
+                if (render != null)
+                {
+                    harmony.Patch(render, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.RenderPrefix))));
+                    Log.LogInfo("patched MoonGarageMenu.Render (portrait fallback)");
+                }
+                else Log.LogWarning("MoonGarageMenu.Render not found");
+
                 var row = AccessTools.Method(typeof(MoonGarageMenu), "Row");
                 if (row != null)
                 {
@@ -110,7 +118,8 @@ namespace Shipwright
                 // transform (position, rotation, scale) is copied onto ours. Guessing
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
-                harmony.Patch(target, postfix: postfix);
+                var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
+                harmony.Patch(target, prefix: prefix, postfix: postfix);
                 Log.LogInfo($"Shipwright 6.5.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
