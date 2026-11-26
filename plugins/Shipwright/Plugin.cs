@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "12.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "13.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -88,10 +88,10 @@ namespace Shipwright
             _fly = Config.Bind("Ride", "Fly", false,
                 "OFF: the game drives and steers the vehicle normally and the hover is only visual. ON: the mod takes over vertical and horizontal velocity (experimental, it fights the game's steering).");
             Settings.Fly = _fly.Value;
-            _base = Config.Bind("Ride", "BaseVehicle", 4,
-                "Catalogue vehicle whose stats and prefab the new one copies (4 = Crew transport).");
+            _base = Config.Bind("Ride", "BaseVehicle", 1,
+                "Catalogue vehicle whose stats, prefab and collider size the new one copies (1 = Ride-on sweeper).");
             Settings.BaseVehicle = _base.Value;
-            _slot = Config.Bind("Ride", "NewVehicleIndex", 18,
+            _slot = Config.Bind("Ride", "NewVehicleIndex", 2,
                 "Catalogue vehicle to take over in 'slot' mode: 0 Push sweeper, 1 Ride-on, 2 Compact rover, 3 Long-range scout, 4 Crew transport.");
             Settings.Slot = _slot.Value;
             VehicleModelPatch.SetupNewVehicle();
@@ -169,7 +169,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 12.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 13.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -192,8 +192,8 @@ namespace Shipwright
         public static float Footprint = 1.0f;
         public static bool UseObj = false;
         public static bool Fly = true;
-        public static int Slot = 18;
-        public static int BaseVehicle = 4;
+        public static int Slot = 2;
+        public static int BaseVehicle = 1;
         public static float Altitude = 0.6f;
     }
 
@@ -698,8 +698,17 @@ namespace Shipwright
         /// </summary>
         public static bool FixedUpdatePrefix(MoonPrototypeVehicle __instance)
         {
-            if (!Settings.Fly || __instance == null || !__instance.IsDriven) return true;
-            if (!IsOurCraft(__instance)) return true;
+            if (!Settings.Fly || __instance == null) return true;
+            if (!__instance.IsDriven)
+            {
+                if (Time.time >= _nextFlightLog) { _nextFlightLog = Time.time + 5f; ShipwrightPlugin.L.LogInfo("flight idle: nobody driving"); }
+                return true;
+            }
+            if (!IsOurCraft(__instance))
+            {
+                if (Time.time >= _nextFlightLog) { _nextFlightLog = Time.time + 5f; ShipwrightPlugin.L.LogInfo("flight skipped: craft model not found on this vehicle"); }
+                return true;
+            }
 
             try
             {
@@ -1096,7 +1105,11 @@ namespace Shipwright
                     var bob = built.AddComponent(Il2CppType.Of<HoverBob>()).TryCast<HoverBob>();
                     if (bob != null)
                     {
-                        bob.BaseY = t.localPosition.y;
+                        // In 'new' mode the body sits flush on the chassis; any local rise
+                        // moves the mesh but not the rider, which is what looked like a
+                        // scooter floating under a parked astronaut.
+                        bob.BaseY = Settings.Mode == "new" ? 0f : t.localPosition.y;
+                        t.localPosition = new Vector3(t.localPosition.x, bob.BaseY, t.localPosition.z);
                         bob.ExhaustA = t.Find("ExhaustA");
                         bob.ExhaustB = t.Find("ExhaustB");
                         var pads = new List<Transform>();
