@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "6.4.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "6.5.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -92,21 +92,6 @@ namespace Shipwright
             try
             {
                 var harmony = new Harmony(PluginGuid);
-                var mask = AccessTools.Method(typeof(MoonWorld), "get_GarageVehicleMask");
-                if (mask != null)
-                {
-                    harmony.Patch(mask, postfix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.MaskPostfix))));
-                    Log.LogInfo("patched MoonWorld.get_GarageVehicleMask");
-                }
-                else Log.LogWarning("MoonWorld.get_GarageVehicleMask not found");
-
-                var render = AccessTools.Method(typeof(MoonGarageMenu), "Render");
-                if (render != null)
-                {
-                    harmony.Patch(render, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.RenderPrefix))));
-                    Log.LogInfo("patched MoonGarageMenu.Render for the portrait fallback");
-                }
-
                 var row = AccessTools.Method(typeof(MoonGarageMenu), "Row");
                 if (row != null)
                 {
@@ -114,14 +99,6 @@ namespace Shipwright
                     Log.LogInfo("patched MoonGarageMenu.Row for the offer list");
                 }
                 else Log.LogWarning("MoonGarageMenu.Row not found");
-
-                var offers = AccessTools.Method(typeof(MoonWorld), "get_GarageOffers");
-                if (offers != null)
-                {
-                    harmony.Patch(offers, postfix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.OfferPostfix))));
-                    Log.LogInfo("patched MoonWorld.get_GarageOffers");
-                }
-                else Log.LogWarning("MoonWorld.get_GarageOffers not found");
 
                 var target = AccessTools.Method(typeof(MoonPrototypeModels), "Vehicle", new[] { typeof(int), typeof(Transform) });
                 if (target == null)
@@ -134,7 +111,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 6.4.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 6.5.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -578,12 +555,11 @@ namespace Shipwright
         // its children), hide its renderers, and hang our body on it. Destroying the
         // vanilla root made the whole vehicle render as nothing.
         private static bool _offerAdded;
-        private static bool _rowLogged;
 
         /// <summary>Our entry has no portrait, so reuse the ride-on's picture for the card.</summary>
-        public static bool RenderPrefix(int index, ref Sprite __result)
+        public static bool RenderPrefix(int __0, ref Sprite __result)
         {
-            if (CustomIndex < 0 || index != CustomIndex) return true;
+            if (CustomIndex < 0 || __0 != CustomIndex) return true;
             try { __result = MoonGarageMenu.Render(1); }
             catch (Exception e) { ShipwrightPlugin.L.LogWarning("portrait fallback failed: " + e.Message); __result = null; }
             return false;
