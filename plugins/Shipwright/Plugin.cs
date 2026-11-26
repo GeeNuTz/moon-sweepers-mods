@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "4.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "4.2.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -49,7 +49,7 @@ namespace Shipwright
             _match = Config.Bind("Model", "MatchName", "ride",
                 "Catalogue name (case-insensitive substring) of the vehicle whose model is replaced.");
 
-            _lift = Config.Bind("Model", "HoverLift", 0.0f,
+            _lift = Config.Bind("Model", "HoverLift", 0.22f,
                 "Metres the body is raised above the vehicle's own origin. This is a look: the physics is still the base vehicle's.");
             _bob = Config.Bind("Model", "Bob", true, "Idle bob so it reads as hovering.");
             _speed = Config.Bind("Ride", "SpeedMultiplier", 2.2f, "Multiplies the base vehicle's catalogue speed.");
@@ -63,8 +63,8 @@ namespace Shipwright
             Settings.NoClean = _noClean.Value;
             _name = Config.Bind("Ride", "VehicleName", "Hovercraft", "Catalogue name shown in the garage and on pad.");
             _targetKmh = Config.Bind("Ride", "TargetKmh", 70f, "Cruise speed in km/h (boost is the game's own Shift boost).");
-            _kmhPerUnit = Config.Bind("Ride", "KmhPerCatalogueUnit", 0.82f,
-                "km/h per catalogue speed unit, measured in game: 15.84 units read 13 km/h.");
+            _kmhPerUnit = Config.Bind("Ride", "KmhPerCatalogueUnit", 1.43f,
+                "km/h per catalogue speed unit. Measured: 85.4 units read 122 km/h in game, so 1.43.");
             Settings.VehicleName = _name.Value;
             Settings.TargetKmh = _targetKmh.Value;
             Settings.KmhPerUnit = _kmhPerUnit.Value;
@@ -97,7 +97,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 4.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 4.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -110,13 +110,13 @@ namespace Shipwright
     {
         public static string Mode = "hoverboard";
         public static string Match = "ride";
-        public static float Lift = 0.0f;
+        public static float Lift = 0.22f;
         public static bool Bob = true;
         public static float SpeedMultiplier = 2.2f;
         public static bool NoClean = true;
         public static string VehicleName = "Hovercraft";
         public static float TargetKmh = 70f;
-        public static float KmhPerUnit = 0.82f;
+        public static float KmhPerUnit = 1.43f;
         public static float Footprint = 1.0f;
         public static bool UseObj = false;
         public static bool Fly = false;
@@ -372,14 +372,17 @@ namespace Shipwright
 
             // Pad thrusters: the higher it flies, the longer the plume.
             float liftT = Mathf.Clamp01(Settings.Lift / 3f);
+            bool moving = speed > 0.8f;
             if (PadPlumeA != null)
             {
+                PadPlumeA.gameObject.SetActive(moving);
                 float ys = 0.14f + liftT * 0.55f;
                 PadPlumeA.localScale = new Vector3(0.24f, ys, 0.24f);
                 PadPlumeA.localPosition = new Vector3(PadPlumeA.localPosition.x, -0.16f - ys * 0.5f, PadPlumeA.localPosition.z);
             }
             if (PadPlumeB != null)
             {
+                PadPlumeB.gameObject.SetActive(moving);
                 float ys2 = 0.14f + liftT * 0.55f;
                 PadPlumeB.localScale = new Vector3(0.24f, ys2, 0.24f);
                 PadPlumeB.localPosition = new Vector3(PadPlumeB.localPosition.x, -0.16f - ys2 * 0.5f, PadPlumeB.localPosition.z);
@@ -600,7 +603,7 @@ namespace Shipwright
                     var bob = built.AddComponent(Il2CppType.Of<HoverBob>()).TryCast<HoverBob>();
                     if (bob != null)
                     {
-                        bob.BaseY = Settings.Lift;
+                        bob.BaseY = t.localPosition.y;
                         bob.ExhaustA = t.Find("ExhaustA");
                         bob.ExhaustB = t.Find("ExhaustB");
                         var pads = new List<Transform>();
