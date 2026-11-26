@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "9.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "10.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -59,12 +59,12 @@ namespace Shipwright
 
             var rawMode = (_mode.Value ?? "").Trim();
             if (rawMode.Equals("off", StringComparison.OrdinalIgnoreCase)) Settings.Mode = "off";
-            else if (rawMode.Equals("new", StringComparison.OrdinalIgnoreCase)) Settings.Mode = "new";
+            else if (rawMode.Equals("slot", StringComparison.OrdinalIgnoreCase)) Settings.Mode = "slot";
             else
             {
-                Settings.Mode = "slot";
-                if (rawMode.Length > 0 && !rawMode.Equals("slot", StringComparison.OrdinalIgnoreCase))
-                    Log.LogWarning($"Model.Mode '{rawMode}' is not a mode (slot | new | off); using 'slot'. The display name is Ride.VehicleName.");
+                Settings.Mode = "new";
+                if (rawMode.Length > 0 && !rawMode.Equals("new", StringComparison.OrdinalIgnoreCase))
+                    Log.LogWarning($"Model.Mode '{rawMode}' is not a mode (new | slot | off); using 'new'. The display name is Ride.VehicleName.");
             }
             Settings.Match = _match.Value;
             Settings.Lift = _lift.Value;
@@ -104,6 +104,14 @@ namespace Shipwright
             try
             {
                 var harmony = new Harmony(PluginGuid);
+                var prefabMethod = AccessTools.Method(typeof(MoonPrototypeCatalog), "AuthoredPrefab");
+                if (prefabMethod != null)
+                {
+                    harmony.Patch(prefabMethod, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.PrefabPrefix))));
+                    Log.LogInfo("patched MoonPrototypeCatalog.AuthoredPrefab for the new kind");
+                }
+                else Log.LogWarning("MoonPrototypeCatalog.AuthoredPrefab not found");
+
                 foreach (var name in new[] { "Heft", "StorageKg" })
                 {
                     var m = AccessTools.Method(typeof(MoonPrototypeCatalog), name);
@@ -151,7 +159,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 9.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 10.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -552,6 +560,19 @@ namespace Shipwright
             catch (Exception e) { ShipwrightPlugin.L.LogError("slot setup failed: " + e.Message); }
         }
 
+        private static string _vanillaPrefab;
+
+        /// <summary>
+        /// A vehicle's authored prefab names the model the game loads for it. Our kind has
+        /// none, so the shop calls it unavailable; answer with the ride-on's prefab.
+        /// </summary>
+        public static bool PrefabPrefix(int __0, ref string __result)
+        {
+            if (Settings.Mode != "new" || __0 != CustomIndex) return true;
+            __result = _vanillaPrefab;
+            return false;
+        }
+
         internal static void RegisterCustomVehicle()
         {
             try
@@ -561,6 +582,7 @@ namespace Shipwright
                 var list = MoonPrototypeCatalog.Vehicles;
                 if (list == null || list.Length == 0) { ShipwrightPlugin.L.LogWarning("catalogue unavailable"); return; }
 
+                try { _vanillaPrefab = MoonPrototypeCatalog.AuthoredPrefab(1); } catch { }
                 var src = list[1];
                 var item = MoonPrototypeCatalog.V(
                     string.IsNullOrWhiteSpace(Settings.VehicleName) ? "Hovercraft" : Settings.VehicleName,
