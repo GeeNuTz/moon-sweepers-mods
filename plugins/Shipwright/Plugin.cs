@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "12.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "12.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -124,17 +124,6 @@ namespace Shipwright
                 }
                 else Log.LogWarning("MoonPrototypeCatalog.AuthoredPrefab not found");
 
-                foreach (var name in new[] { "Heft", "StorageKg" })
-                {
-                    var m = AccessTools.Method(typeof(MoonPrototypeCatalog), name);
-                    if (m == null) { Log.LogWarning("MoonPrototypeCatalog." + name + " not found"); continue; }
-                    var fix = name == "Heft"
-                        ? AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.HeftPrefix))
-                        : AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.StoragePrefix));
-                    harmony.Patch(m, prefix: new HarmonyMethod(fix));
-                    Log.LogInfo("patched MoonPrototypeCatalog." + name + " for the new kind");
-                }
-
                 var render = AccessTools.Method(typeof(MoonGarageMenu), "Render");
                 if (render != null)
                 {
@@ -180,7 +169,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 12.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 12.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -841,15 +830,16 @@ namespace Shipwright
             return _portrait;
         }
 
-        // The catalogue indexes fixed tables by kind; a new kind has no entry.
-        public static bool HeftPrefix(int __0, ref float __result)
+        // (Heft/StorageKg patches removed: index 18 has real entries, and forcing
+        //  StorageKg to 0 made the game throw "Invalid vehicle storage" on recall.)
+        private static bool HeftPrefixUnused(int __0, ref float __result)
         {
             if (Settings.Mode != "new" || __0 != CustomIndex) return true;
             __result = 260f;
             return false;
         }
 
-        public static bool StoragePrefix(int __0, ref double __result)
+        private static bool StoragePrefixUnused(int __0, ref double __result)
         {
             if (Settings.Mode != "new" || __0 != CustomIndex) return true;
             __result = 0.0;
@@ -1131,8 +1121,64 @@ namespace Shipwright
         }
 
         // ---------------------------------------------------------------- material helper
-        private static readonly Dictionary<string, Material> _gameMats = new();
-        /// <summary>The OBJ lives beside the DLL, which may be in plugins/ or in hot/.</summary>
+        private static readonly Dictionary<string, Material> _mats = new();
+
+        /// <summary>
+        /// Materials built at runtime (Roadster's approach): the game's URP shaders are
+        /// stripped, so find an Unlit/Lit shader that exists and colour it ourselves.
+        /// </summary>
+        private static Material GameMat(string name, Color color)
+        {
+            var key = name + color.ToString();
+            if (_mats.TryGetValue(key, out var cached) && cached != null) return cached;
+
+            Shader sh = null;
+            foreach (var n in new[]
+            {
+                "Universal Render Pipeline/Lit",
+                "Universal Render Pipeline/Unlit",
+                "Universal Render Pipeline/Simple Lit",
+                "Sprites/Default",
+                "Standard",
+            })
+            {
+                sh = Shader.Find(n);
+                if (sh != null) break;
+            }
+
+            var mat = sh != null ? new Material(sh) : Mat(null, color);
+            mat.color = color;
+            if (sh != null && sh.name.Contains("Lit"))
+            {
+                try { mat.EnableKeyword("_EMISSION"); mat.SetColor("_EmissionColor", color * 0.6f); } catch { }
+            }
+            _mats[key] = mat;
+            ShipwrightPlugin.L.LogInfo($"material '{name}' on shader '{(sh != null ? sh.name : "fallback")}'");
+            return mat;
+        }
+
+        /// <summary>Rider height from their collider, so the craft is sized to a person.</summary>
+        private static float RiderHeight()
+        {
+            try
+            {
+                var visuals = UnityEngine.Object.FindObjectsOfType(Il2CppType.Of<MoonPlayerVisual>());
+                if (visuals != null && visuals.Length > 0)
+                {
+                    var pv = visuals[0].TryCast<MoonPlayerVisual>();
+                    var col = pv != null ? pv.GetComponent(Il2CppType.Of<Collider>()).TryCast<Collider>() : null;
+                    if (col != null && col.bounds.size.y > 0.3f) return col.bounds.size.y;
+                }
+            }
+            catch { }
+            return 1.30f;
+        }
+
+        private static Transform _pendingHost;
+        private static GameObject _pendingFallback;
+        private static float _nextAttach;
+
+        /// <summary>The assets live beside the DLL, in plugins/ or hot/.</summary>
         internal static string AssetPath(string file)
         {
             var candidates = new[]
@@ -1148,86 +1194,7 @@ namespace Shipwright
             return candidates[0];
         }
 
-        private static Transform _pendingHost;
-        private static GameObject _pendingFallback;
-        private static float _nextAttach;
-
-        /// <summary>Retries the OBJ attach once Moon Framework reports Ready.</summary>
-        internal static void TryPendingAttach()
-        {
-            if (_pendingHost == null || Time.time < _nextAttach) return;
-            _nextAttach = Time.time + 2f;
-
-            try
-            {
-                var mf = Type.GetType("MoonFramework.Moon, MoonFramework");
-                if (mf == null) return;
-                var ready = mf.GetProperty("Ready")?.GetValue(null) as bool? ?? false;
-                if (!ready) return;
-
-                var attach = mf.GetMethod("AttachModel");
-                var obj = AssetPath("hovercraft.obj");
-                var built = attach?.Invoke(null, new object[] { _pendingHost, obj, new string[0] }) as GameObject;
-                if (built == null) { ShipwrightPlugin.L.LogWarning("deferred attach returned null"); return; }
-
-                built.name = "Hovercraft";
-                if (_pendingFallback != null) UnityEngine.Object.Destroy(_pendingFallback);
-                _pendingHost = null;
-                _pendingFallback = null;
-                ShipwrightPlugin.L.LogInfo("OBJ model attached (deferred) via MoonFramework");
-            }
-            catch (Exception e)
-            {
-                var inner = e.InnerException ?? e;
-                ShipwrightPlugin.L.LogWarning($"deferred attach failed: {inner.GetType().Name}: {inner.Message}");
-            }
-        }
-
-        /// <summary>Rider height from their collider, so the craft is sized to a person.</summary>
-        private static float RiderHeight()
-        {
-            try
-            {
-                var visuals = UnityEngine.Object.FindObjectsOfType(Il2CppType.Of<MoonPlayerVisual>());
-                if (visuals != null && visuals.Length > 0)
-                {
-                    var pv = visuals[0].TryCast<MoonPlayerVisual>();
-                    if (pv != null)
-                    {
-                        var col = pv.GetComponent(Il2CppType.Of<Collider>()).TryCast<Collider>();
-                        if (col != null && col.bounds.size.y > 0.3f)
-                        {
-                            ShipwrightPlugin.L.LogInfo($"rider collider height {col.bounds.size.y:F2} m");
-                            return col.bounds.size.y;
-                        }
-                    }
-                }
-            }
-            catch { }
-            return 1.30f;
-        }
-
-        /// <summary>The game's own materials (shell/dark/orange/metal/cyan/glass), read by reflection.</summary>
-        private static Material GameMat(string field, Color fallback)
-        {
-            if (!string.IsNullOrEmpty(field))
-            {
-                if (_gameMats.TryGetValue(field, out var cached) && cached != null) return cached;
-                try
-                {
-                    var f = AccessTools.Field(typeof(MoonPrototypeModels), field);
-                    var mat = f?.GetValue(null) as Material;
-                    if (mat != null)
-                    {
-                        _gameMats[field] = mat;
-                        ShipwrightPlugin.L.LogInfo($"material '{field}' from the game (shader '{(mat.shader != null ? mat.shader.name : "?")}')");
-                        return mat;
-                    }
-                }
-                catch { }
-            }
-            return Mat(null, fallback);
-        }
+        internal static void TryPendingAttach() { }
 
         private static Material Mat(MoonPrototypeModels m, Color c, float metallic = 0.2f)
         {
