@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "4.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "4.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -40,6 +40,7 @@ namespace Shipwright
         private static ConfigEntry<float> _kmhPerUnit;
         private static ConfigEntry<float> _footprint;
         private static ConfigEntry<bool> _useObj;
+        private static ConfigEntry<bool> _fly;
 
         public override void Load()
         {
@@ -73,6 +74,9 @@ namespace Shipwright
             _useObj = Config.Bind("Model", "UseObjModel", false,
                 "Try the OBJ body through Moon Framework's AttachModel. Off: the framework rejects this mesh with ArgumentOutOfRangeException.");
             Settings.UseObj = _useObj.Value;
+            _fly = Config.Bind("Ride", "Fly", false,
+                "OFF: the game drives and steers the vehicle normally and the hover is only visual. ON: the mod takes over vertical and horizontal velocity (experimental, it fights the game's steering).");
+            Settings.Fly = _fly.Value;
 
             // Log the catalogue up front so the config can name a vehicle we actually have.
             VehicleModelPatch.DumpCatalogue();
@@ -93,7 +97,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 4.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 4.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -115,6 +119,7 @@ namespace Shipwright
         public static float KmhPerUnit = 0.82f;
         public static float Footprint = 1.0f;
         public static bool UseObj = false;
+        public static bool Fly = false;
     }
 
     /// <summary>Tiny vertical idle so the parked model reads as floating.</summary>
@@ -221,6 +226,7 @@ namespace Shipwright
                 ShipwrightPlugin.L.LogInfo(_rb != null ? "flight: vehicle rigidbody found" : "flight: no rigidbody, staying grounded");
             }
             if (_rb == null) return;
+            if (!Settings.Fly) return;      // default: the game owns the drive
 
             // Parked craft must stay parked: no thrust and no altitude hold unless a
             // driver is in it, otherwise it copies the player's movement from afar.
@@ -314,7 +320,8 @@ namespace Shipwright
                     {
                         int notches = (int)Mathf.Sign(_scrollAcc);
                         _scrollAcc = 0f;
-                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.10f, 0f, 1.2f);
+                        float lim = Settings.Fly ? 1.2f : 0.6f;
+                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.08f, 0f, lim);
                         BaseY = Settings.Lift;
                         _fitted = true;                 // manual wins; stop auto-fitting
                         ShipwrightPlugin.L.LogInfo($"hover height {Settings.Lift:F2} m (manual)");
