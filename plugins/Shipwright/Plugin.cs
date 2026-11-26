@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "10.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "10.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -104,6 +104,14 @@ namespace Shipwright
             try
             {
                 var harmony = new Harmony(PluginGuid);
+                var offerFor = AccessTools.Method(typeof(MoonWorld), "GarageOfferFor");
+                if (offerFor != null)
+                {
+                    harmony.Patch(offerFor, postfix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.OfferForPostfix))));
+                    Log.LogInfo("patched MoonWorld.GarageOfferFor for the new kind");
+                }
+                else Log.LogWarning("MoonWorld.GarageOfferFor not found");
+
                 var prefabMethod = AccessTools.Method(typeof(MoonPrototypeCatalog), "AuthoredPrefab");
                 if (prefabMethod != null)
                 {
@@ -159,7 +167,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 10.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 10.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -571,6 +579,22 @@ namespace Shipwright
             if (Settings.Mode != "new" || __0 != CustomIndex) return true;
             __result = _vanillaPrefab;
             return false;
+        }
+
+        /// <summary>The shop asks for an offer by vehicle index; answer for ours.</summary>
+        public static void OfferForPostfix(int __0, ref MoonWorld.GarageOffer __result)
+        {
+            if (Settings.Mode != "new" || __0 != CustomIndex) return;
+            if (__result != null) return;
+            try
+            {
+                var offer = new MoonWorld.GarageOffer();
+                offer.vehicle = CustomIndex;
+                offer.price = new Il2CppSystem.Decimal(2000);
+                offer.summary = "A single-seat hovercraft that glides above the dust.";
+                __result = offer;
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogWarning("offer lookup failed: " + e.Message); }
         }
 
         internal static void RegisterCustomVehicle()
