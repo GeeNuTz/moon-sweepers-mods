@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "5.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "5.2.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -63,8 +63,8 @@ namespace Shipwright
             Settings.SpeedMultiplier = _speed.Value;
             Settings.NoClean = _noClean.Value;
             _name = Config.Bind("Ride", "VehicleName", "Hovercraft", "Catalogue name shown in the garage and on pad.");
-            _targetKmh = Config.Bind("Ride", "TargetKmh", 70f, "Cruise speed in km/h (boost is the game's own Shift boost).");
-            _kmhPerUnit = Config.Bind("Ride", "KmhPerCatalogueUnit", 1.43f,
+            _targetKmh = Config.Bind("Ride", "TargetKmh", 100f, "Cruise speed in km/h (boost is the game's own Shift boost).");
+            _kmhPerUnit = Config.Bind("Ride", "KmhPerCatalogueUnit", 1.48f,
                 "km/h per catalogue speed unit. Measured: 85.4 units read 122 km/h in game, so 1.43.");
             Settings.VehicleName = _name.Value;
             Settings.TargetKmh = _targetKmh.Value;
@@ -75,7 +75,7 @@ namespace Shipwright
             _useObj = Config.Bind("Model", "UseObjModel", false,
                 "Try the OBJ body through Moon Framework's AttachModel. Off: the framework rejects this mesh with ArgumentOutOfRangeException.");
             Settings.UseObj = _useObj.Value;
-            _fly = Config.Bind("Ride", "Fly", true,
+            _fly = Config.Bind("Ride", "Fly", false,
                 "OFF: the game drives and steers the vehicle normally and the hover is only visual. ON: the mod takes over vertical and horizontal velocity (experimental, it fights the game's steering).");
             Settings.Fly = _fly.Value;
             _altitude = Config.Bind("Ride", "HoverAltitude", 0.6f,
@@ -102,7 +102,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 5.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 5.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -120,11 +120,11 @@ namespace Shipwright
         public static float SpeedMultiplier = 2.2f;
         public static bool NoClean = true;
         public static string VehicleName = "Hovercraft";
-        public static float TargetKmh = 70f;
-        public static float KmhPerUnit = 1.43f;
+        public static float TargetKmh = 100f;
+        public static float KmhPerUnit = 1.48f;
         public static float Footprint = 1.0f;
         public static bool UseObj = false;
-        public static bool Fly = true;
+        public static bool Fly = false;
         public static float Altitude = 0.6f;
     }
 
