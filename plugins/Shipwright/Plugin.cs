@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "4.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "5.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -41,6 +41,7 @@ namespace Shipwright
         private static ConfigEntry<float> _footprint;
         private static ConfigEntry<bool> _useObj;
         private static ConfigEntry<bool> _fly;
+        private static ConfigEntry<float> _altitude;
 
         public override void Load()
         {
@@ -74,9 +75,13 @@ namespace Shipwright
             _useObj = Config.Bind("Model", "UseObjModel", false,
                 "Try the OBJ body through Moon Framework's AttachModel. Off: the framework rejects this mesh with ArgumentOutOfRangeException.");
             Settings.UseObj = _useObj.Value;
-            _fly = Config.Bind("Ride", "Fly", false,
+            _fly = Config.Bind("Ride", "Fly", true,
                 "OFF: the game drives and steers the vehicle normally and the hover is only visual. ON: the mod takes over vertical and horizontal velocity (experimental, it fights the game's steering).");
             Settings.Fly = _fly.Value;
+            _altitude = Config.Bind("Ride", "HoverAltitude", 0.6f,
+                "Flight height above the ground, in metres. The scroll wheel changes it in game (0..6).");
+            Settings.Altitude = _altitude.Value;
+            Settings.Lift = Settings.Altitude;
 
             // Log the catalogue up front so the config can name a vehicle we actually have.
             VehicleModelPatch.DumpCatalogue();
@@ -97,7 +102,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 4.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 5.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -119,7 +124,8 @@ namespace Shipwright
         public static float KmhPerUnit = 1.43f;
         public static float Footprint = 1.0f;
         public static bool UseObj = false;
-        public static bool Fly = false;
+        public static bool Fly = true;
+        public static float Altitude = 0.6f;
     }
 
     /// <summary>Tiny vertical idle so the parked model reads as floating.</summary>
@@ -265,11 +271,15 @@ namespace Shipwright
             catch { }
             if (float.IsPositiveInfinity(dist)) return;
 
-            float target = Mathf.Clamp(0.35f + Settings.Lift, 0.25f, 1.6f);
+            float target = Mathf.Clamp(Settings.Altitude, 0.25f, 6f);
             if (Time.time >= _nextAltLog)
             {
                 _nextAltLog = Time.time + 1f;
-                ShipwrightPlugin.L.LogInfo($"altitude: dist={(float.IsPositiveInfinity(dist) ? -1 : dist):F2} target={target:F2} vy={_rb.linearVelocity.y:F2} y={_rb.position.y:F1}");
+                var vv = _rb.linearVelocity;
+                float ground = new Vector2(vv.x, vv.z).magnitude;
+                ShipwrightPlugin.L.LogInfo(
+                    $"altitude: dist={(float.IsPositiveInfinity(dist) ? -1 : dist):F2} target={target:F2} " +
+                    $"vy={vv.y:F2} | speed {ground:F2} m/s = {ground * 3.6f:F0} km/h");
             }
             float error = target - dist;
             var v = _rb.linearVelocity;
@@ -320,8 +330,9 @@ namespace Shipwright
                     {
                         int notches = (int)Mathf.Sign(_scrollAcc);
                         _scrollAcc = 0f;
-                        float lim = Settings.Fly ? 1.2f : 0.6f;
-                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.08f, 0f, lim);
+                        float lim = Settings.Fly ? 6f : 0.6f;
+                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.25f, 0f, lim);
+                        Settings.Altitude = Settings.Lift;
                         BaseY = Settings.Lift;
                         _fitted = true;                 // manual wins; stop auto-fitting
                         ShipwrightPlugin.L.LogInfo($"hover height {Settings.Lift:F2} m (manual)");
