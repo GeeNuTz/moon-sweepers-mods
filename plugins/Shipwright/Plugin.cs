@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "6.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "6.2.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -92,6 +92,14 @@ namespace Shipwright
             try
             {
                 var harmony = new Harmony(PluginGuid);
+                var mask = AccessTools.Method(typeof(MoonWorld), "get_GarageVehicleMask");
+                if (mask != null)
+                {
+                    harmony.Patch(mask, postfix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.MaskPostfix))));
+                    Log.LogInfo("patched MoonWorld.get_GarageVehicleMask");
+                }
+                else Log.LogWarning("MoonWorld.get_GarageVehicleMask not found");
+
                 var offers = AccessTools.Method(typeof(MoonWorld), "get_GarageOffers");
                 if (offers != null)
                 {
@@ -111,7 +119,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 6.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 6.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -556,6 +564,18 @@ namespace Shipwright
         // its children), hide its renderers, and hang our body on it. Destroying the
         // vanilla root made the whole vehicle render as nothing.
         private static bool _offerAdded;
+
+        /// <summary>The garage filters offers through a bitmask; include our index.</summary>
+        public static void MaskPostfix(ref int __result)
+        {
+            if (CustomIndex < 0) return;
+            int bit = 1 << CustomIndex;
+            if ((__result & bit) == 0)
+            {
+                __result |= bit;
+                ShipwrightPlugin.L.LogInfo($"garage mask now includes vehicle {CustomIndex} (0x{__result:X})");
+            }
+        }
 
         /// <summary>Appends our vehicle to the garage's offer list the first time it is read.</summary>
         public static void OfferPostfix(ref Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<MoonWorld.GarageOffer> __result)
