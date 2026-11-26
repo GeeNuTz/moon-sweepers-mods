@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "8.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "9.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -40,6 +40,7 @@ namespace Shipwright
         private static ConfigEntry<float> _kmhPerUnit;
         private static ConfigEntry<float> _footprint;
         private static ConfigEntry<bool> _useObj;
+        private static ConfigEntry<int> _slot;
         private static ConfigEntry<bool> _fly;
         private static ConfigEntry<float> _altitude;
 
@@ -58,12 +59,12 @@ namespace Shipwright
 
             var rawMode = (_mode.Value ?? "").Trim();
             if (rawMode.Equals("off", StringComparison.OrdinalIgnoreCase)) Settings.Mode = "off";
-            else if (rawMode.Equals("hoverboard", StringComparison.OrdinalIgnoreCase)) Settings.Mode = "hoverboard";
+            else if (rawMode.Equals("new", StringComparison.OrdinalIgnoreCase)) Settings.Mode = "new";
             else
             {
-                Settings.Mode = "vehicle";
-                if (rawMode.Length > 0 && !rawMode.Equals("vehicle", StringComparison.OrdinalIgnoreCase))
-                    Log.LogWarning($"Model.Mode '{rawMode}' is not a mode (vehicle | hoverboard | off); using 'vehicle'. The vehicle's display name is Ride.VehicleName.");
+                Settings.Mode = "slot";
+                if (rawMode.Length > 0 && !rawMode.Equals("slot", StringComparison.OrdinalIgnoreCase))
+                    Log.LogWarning($"Model.Mode '{rawMode}' is not a mode (slot | new | off); using 'slot'. The display name is Ride.VehicleName.");
             }
             Settings.Match = _match.Value;
             Settings.Lift = _lift.Value;
@@ -86,7 +87,10 @@ namespace Shipwright
             _fly = Config.Bind("Ride", "Fly", false,
                 "OFF: the game drives and steers the vehicle normally and the hover is only visual. ON: the mod takes over vertical and horizontal velocity (experimental, it fights the game's steering).");
             Settings.Fly = _fly.Value;
-            VehicleModelPatch.RegisterCustomVehicle();
+            _slot = Config.Bind("Ride", "TargetVehicle", 3,
+                "Catalogue vehicle to take over in 'slot' mode: 0 Push sweeper, 1 Ride-on, 2 Compact rover, 3 Long-range scout, 4 Crew transport.");
+            Settings.Slot = _slot.Value;
+            VehicleModelPatch.SetupOwningSlot();
             _altitude = Config.Bind("Ride", "HoverAltitude", 0.6f,
                 "Flight height above the ground, in metres. The scroll wheel changes it in game (0..6).");
             Settings.Altitude = _altitude.Value;
@@ -147,7 +151,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 8.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 9.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -169,7 +173,8 @@ namespace Shipwright
         public static float KmhPerUnit = 1.48f;
         public static float Footprint = 1.0f;
         public static bool UseObj = false;
-        public static bool Fly = false;
+        public static bool Fly = true;
+        public static int Slot = 3;
         public static float Altitude = 0.6f;
     }
 
@@ -512,9 +517,41 @@ namespace Shipwright
             catch (Exception e) { ShipwrightPlugin.L.LogError("catalogue dump failed: " + e.Message); }
         }
 
-        internal static int CustomIndex = -1;
+        internal static int CustomIndex = -1;   // set only in 'new' mode
+        internal static int OwnedIndex = -1;    // the index our model/portrait answer for
 
         /// <summary>Adds a catalogue entry of our own, so the craft is its own vehicle.</summary>
+        /// <summary>
+        /// Mode 'slot': own one of the game's catalogue vehicles. Renaming it renames the
+        /// shop card, and the model/portrait prefixes answer for that index; unlike a new
+        /// catalogue entry it already has the prefab, upgrade kinds and stats the shop needs.
+        /// </summary>
+        internal static void SetupOwningSlot()
+        {
+            try
+            {
+                if (Settings.Mode == "new") { RegisterCustomVehicle(); OwnedIndex = CustomIndex; return; }
+                if (Settings.Mode != "slot") return;
+
+                var list = MoonPrototypeCatalog.Vehicles;
+                if (list == null || list.Length == 0) { ShipwrightPlugin.L.LogWarning("catalogue unavailable"); return; }
+
+                int slot = Mathf.Clamp(Settings.Slot, 0, list.Length - 1);
+                var item = list[slot];
+                if (item == null) { ShipwrightPlugin.L.LogWarning("slot " + slot + " is empty"); return; }
+
+                var before = item.speed;
+                item.speed = Settings.TargetKmh / Mathf.Max(0.01f, Settings.KmhPerUnit);
+                if (!string.IsNullOrWhiteSpace(Settings.VehicleName)) item.name = Settings.VehicleName;
+                item.hint = "A single-seat hovercraft that glides above the dust.";
+
+                OwnedIndex = slot;
+                CustomIndex = -1;
+                ShipwrightPlugin.L.LogInfo($"took over slot {slot}: '{item.name}' speed {before:F1} -> {item.speed:F1} units (~{Settings.TargetKmh:F0} km/h)");
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogError("slot setup failed: " + e.Message); }
+        }
+
         internal static void RegisterCustomVehicle()
         {
             try
@@ -572,6 +609,12 @@ namespace Shipwright
         {
             if (_target >= 0) return _target;
             DumpCatalogue();
+            if (Settings.Mode == "slot" && Settings.Slot >= 0)
+            {
+                _target = Settings.Slot;
+                ShipwrightPlugin.L.LogInfo($"model target = slot {_target}");
+                return _target;
+            }
             var want = (Settings.Match ?? "").Trim().ToLowerInvariant();
             foreach (var kv in _names)
             {
@@ -604,7 +647,7 @@ namespace Shipwright
         public static bool FixedUpdatePrefix(MoonPrototypeVehicle __instance)
         {
             if (!Settings.Fly || __instance == null || !__instance.IsDriven) return true;
-            if (CustomIndex >= 0 && !IsOurCraft(__instance)) return true;
+            if (!IsOurCraft(__instance)) return true;
 
             try
             {
@@ -738,14 +781,14 @@ namespace Shipwright
         // The catalogue indexes fixed tables by kind; a new kind has no entry.
         public static bool HeftPrefix(int __0, ref float __result)
         {
-            if (__0 != CustomIndex) return true;
+            if (Settings.Mode != "new" || __0 != CustomIndex) return true;
             __result = 260f;
             return false;
         }
 
         public static bool StoragePrefix(int __0, ref double __result)
         {
-            if (__0 != CustomIndex) return true;
+            if (Settings.Mode != "new" || __0 != CustomIndex) return true;
             __result = 0.0;
             return false;
         }
@@ -753,7 +796,7 @@ namespace Shipwright
         /// <summary>Our entry has no portrait, so reuse the ride-on's picture for the card.</summary>
         public static bool RenderPrefix(int __0, ref Sprite __result)
         {
-            if (CustomIndex < 0 || __0 != CustomIndex) return true;
+            if (OwnedIndex < 0 || __0 != OwnedIndex) return true;
             try
             {
                 var own = Portrait();
@@ -771,7 +814,7 @@ namespace Shipwright
         /// </summary>
         public static void RowPrefix(Il2CppSystem.Collections.Generic.List<MoonWorld.GarageOffer> __1)
         {
-            if (CustomIndex < 0 || __1 == null) return;
+            if (CustomIndex < 0 || Settings.Mode != "new" || __1 == null) return;
             try
             {
                 var list = __1;
@@ -843,7 +886,7 @@ namespace Shipwright
         // case, so we answer it ourselves and skip the original.
         public static bool Prefix(MoonPrototypeModels __instance, int index, Transform parent, ref GameObject __result)
         {
-            if (CustomIndex < 0 || index != CustomIndex) return true;
+            if (OwnedIndex < 0 || index != OwnedIndex) return true;
             if (string.Equals(Settings.Mode, "off", StringComparison.OrdinalIgnoreCase)) return true;
             try
             {
