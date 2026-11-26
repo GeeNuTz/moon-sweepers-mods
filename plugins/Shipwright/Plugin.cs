@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "14.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "14.2.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -95,8 +95,8 @@ namespace Shipwright
                 "OFF: the game drives and steers the vehicle normally and the hover is only visual. ON: the mod takes over vertical and horizontal velocity (experimental, it fights the game's steering).");
             Settings.Fly = _fly.Value;
             FlyEntry = _fly;
-            _base = Config.Bind("Ride", "BaseVehicle", 1,
-                "Catalogue vehicle whose stats, prefab and collider size the new one copies (1 = Ride-on sweeper).");
+            _base = Config.Bind("Ride", "BaseVehicle", 2,
+                "Catalogue vehicle the new one copies: stats, prefab and collider size. 2 = Compact utility rover (not a sweeper, so no cleaning system).");
             Settings.BaseVehicle = _base.Value;
             _slot = Config.Bind("Ride", "NewVehicleIndex", 2,
                 "Catalogue vehicle to take over in 'slot' mode: 0 Push sweeper, 1 Ride-on, 2 Compact rover, 3 Long-range scout, 4 Crew transport.");
@@ -177,7 +177,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 14.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 14.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -201,7 +201,7 @@ namespace Shipwright
         public static bool UseObj = false;
         public static bool Fly = true;
         public static int Slot = 2;
-        public static int BaseVehicle = 1;
+        public static int BaseVehicle = 2;
         public static float Altitude = 0.6f;
     }
 
@@ -591,7 +591,7 @@ namespace Shipwright
                 if (src == null || it == null) { ShipwrightPlugin.L.LogWarning("catalogue item missing"); return; }
 
                 it.name = string.IsNullOrWhiteSpace(Settings.VehicleName) ? "Hover Scooter" : Settings.VehicleName;
-                it.hint = "A single-seat hovercraft that glides above the dust.";
+                it.hint = "A single-seat hovercraft: no brushes, no hopper. It only flies.";
                 it.work = src.work;
                 it.width = src.width;
                 it.depth = src.depth;
