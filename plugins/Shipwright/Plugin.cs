@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "9.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "9.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -151,7 +151,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 9.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 9.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -814,7 +814,8 @@ namespace Shipwright
         /// </summary>
         public static void RowPrefix(Il2CppSystem.Collections.Generic.List<MoonWorld.GarageOffer> __1)
         {
-            if (CustomIndex < 0 || Settings.Mode != "new" || __1 == null) return;
+            int sell = Settings.Mode == "new" ? CustomIndex : OwnedIndex;
+            if (sell < 0 || __1 == null) return;
             try
             {
                 var list = __1;
@@ -824,18 +825,18 @@ namespace Shipwright
                 {
                     var o = list.get_Item(i);
                     if (o == null) continue;
-                    if (o.vehicle == CustomIndex) return;      // already there
+                    if (o.vehicle == sell) return;              // already there
                     if (o.vehicle == 1) vehiclesRow = true;     // ride-on marks the vehicles row
                 }
                 if (!vehiclesRow) return;                       // leave the other row alone
 
                 var offer = new MoonWorld.GarageOffer();
-                offer.vehicle = CustomIndex;
-                offer.price = new Il2CppSystem.Decimal(1000);
-                offer.summary = "A two-seat hovercraft that rides above the dust.";
+                offer.vehicle = sell;
+                offer.price = new Il2CppSystem.Decimal(2000);
+                offer.summary = "A single-seat hovercraft that glides above the dust.";
                 list.Add(offer);
                 _offerAdded = true;
-                ShipwrightPlugin.L.LogInfo($"garage row list: had {n} offers, added vehicle {CustomIndex}");
+                ShipwrightPlugin.L.LogInfo($"garage row list: had {n} offers, added vehicle {sell}");
             }
             catch (Exception e) { ShipwrightPlugin.L.LogWarning("row inject failed: " + e.Message); }
         }
