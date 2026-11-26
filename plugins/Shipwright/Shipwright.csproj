@@ -66,4 +66,7 @@
     </Reference>
   </ItemGroup>
 
+  <ItemGroup>
+    <Reference Include="UnityEngine.UI" HintPath="$(GameDir)/BepInEx/interop/UnityEngine.UI.dll" Private="false" />
+  </ItemGroup>
 </Project>

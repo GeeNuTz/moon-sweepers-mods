@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "10.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "12.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -41,6 +41,7 @@ namespace Shipwright
         private static ConfigEntry<float> _footprint;
         private static ConfigEntry<bool> _useObj;
         private static ConfigEntry<int> _slot;
+        private static ConfigEntry<int> _base;
         private static ConfigEntry<bool> _fly;
         private static ConfigEntry<float> _altitude;
 
@@ -87,10 +88,13 @@ namespace Shipwright
             _fly = Config.Bind("Ride", "Fly", false,
                 "OFF: the game drives and steers the vehicle normally and the hover is only visual. ON: the mod takes over vertical and horizontal velocity (experimental, it fights the game's steering).");
             Settings.Fly = _fly.Value;
-            _slot = Config.Bind("Ride", "TargetVehicle", 1,
+            _base = Config.Bind("Ride", "BaseVehicle", 4,
+                "Catalogue vehicle whose stats and prefab the new one copies (4 = Crew transport).");
+            Settings.BaseVehicle = _base.Value;
+            _slot = Config.Bind("Ride", "NewVehicleIndex", 18,
                 "Catalogue vehicle to take over in 'slot' mode: 0 Push sweeper, 1 Ride-on, 2 Compact rover, 3 Long-range scout, 4 Crew transport.");
             Settings.Slot = _slot.Value;
-            VehicleModelPatch.SetupOwningSlot();
+            VehicleModelPatch.SetupNewVehicle();
             _altitude = Config.Bind("Ride", "HoverAltitude", 0.6f,
                 "Flight height above the ground, in metres. The scroll wheel changes it in game (0..6).");
             Settings.Altitude = _altitude.Value;
@@ -107,7 +111,7 @@ namespace Shipwright
                 var offerFor = AccessTools.Method(typeof(MoonWorld), "GarageOfferFor");
                 if (offerFor != null)
                 {
-                    harmony.Patch(offerFor, postfix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.OfferForPostfix))));
+                    harmony.Patch(offerFor, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.OfferForPrefix))));
                     Log.LogInfo("patched MoonWorld.GarageOfferFor for the new kind");
                 }
                 else Log.LogWarning("MoonWorld.GarageOfferFor not found");
@@ -115,7 +119,7 @@ namespace Shipwright
                 var prefabMethod = AccessTools.Method(typeof(MoonPrototypeCatalog), "AuthoredPrefab");
                 if (prefabMethod != null)
                 {
-                    harmony.Patch(prefabMethod, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.PrefabPrefix))));
+                    harmony.Patch(prefabMethod, postfix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.PrefabPostfix))));
                     Log.LogInfo("patched MoonPrototypeCatalog.AuthoredPrefab for the new kind");
                 }
                 else Log.LogWarning("MoonPrototypeCatalog.AuthoredPrefab not found");
@@ -147,10 +151,19 @@ namespace Shipwright
                 }
                 else Log.LogWarning("MoonPrototypeVehicle.FixedUpdate not found");
 
+                var build = AccessTools.Method(typeof(MoonGarageMenu), "Build");
+                if (build != null)
+                {
+                    harmony.Patch(build, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.BuildPrefix))));
+                    harmony.Patch(build, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.SetupHook))));
+                    Log.LogInfo("patched MoonGarageMenu.Build (offers before the page is built)");
+                }
+                else Log.LogWarning("MoonGarageMenu.Build not found");
+
                 var row = AccessTools.Method(typeof(MoonGarageMenu), "Row");
                 if (row != null)
                 {
-                    harmony.Patch(row, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.RowPrefix))));
+                    harmony.Patch(row, postfix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.RowArtPostfix))));
                     Log.LogInfo("patched MoonGarageMenu.Row for the offer list");
                 }
                 else Log.LogWarning("MoonGarageMenu.Row not found");
@@ -167,7 +180,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 10.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 12.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -190,7 +203,8 @@ namespace Shipwright
         public static float Footprint = 1.0f;
         public static bool UseObj = false;
         public static bool Fly = true;
-        public static int Slot = 1;
+        public static int Slot = 18;
+        public static int BaseVehicle = 4;
         public static float Altitude = 0.6f;
     }
 
@@ -379,7 +393,7 @@ namespace Shipwright
             catch { }
             if (float.IsPositiveInfinity(dist)) return;
 
-            float target = Mathf.Clamp(Settings.Altitude, 0.25f, 6f);
+            float target = Mathf.Clamp(Settings.Altitude, 0.4f, 30f);
             if (Time.time >= _nextAltLog)
             {
                 _nextAltLog = Time.time + 1f;
@@ -438,8 +452,9 @@ namespace Shipwright
                     {
                         int notches = (int)Mathf.Sign(_scrollAcc);
                         _scrollAcc = 0f;
-                        float lim = Settings.Fly ? 6f : 0.6f;
-                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * 0.25f, 0f, lim);
+                        float lim = Settings.Fly ? 30f : 0.6f;
+                        float step = Settings.Fly ? 0.5f : 0.1f;
+                        Settings.Lift = Mathf.Clamp(Settings.Lift + notches * step, Settings.Fly ? 0.4f : 0f, lim);
                         Settings.Altitude = Settings.Lift;
                         BaseY = Settings.Lift;
                         _fitted = true;                 // manual wins; stop auto-fitting
@@ -537,97 +552,99 @@ namespace Shipwright
         internal static int OwnedIndex = -1;    // the index our model/portrait answer for
 
         /// <summary>Adds a catalogue entry of our own, so the craft is its own vehicle.</summary>
-        /// <summary>
-        /// Mode 'slot': own one of the game's catalogue vehicles. Renaming it renames the
-        /// shop card, and the model/portrait prefixes answer for that index; unlike a new
-        /// catalogue entry it already has the prefab, upgrade kinds and stats the shop needs.
-        /// </summary>
-        internal static void SetupOwningSlot()
-        {
-            try
-            {
-                if (Settings.Mode == "new") { RegisterCustomVehicle(); OwnedIndex = CustomIndex; return; }
-                if (Settings.Mode != "slot") return;
-
-                var list = MoonPrototypeCatalog.Vehicles;
-                if (list == null || list.Length == 0) { ShipwrightPlugin.L.LogWarning("catalogue unavailable"); return; }
-
-                int slot = Mathf.Clamp(Settings.Slot, 0, list.Length - 1);
-                var item = list[slot];
-                if (item == null) { ShipwrightPlugin.L.LogWarning("slot " + slot + " is empty"); return; }
-
-                var before = item.speed;
-                item.speed = Settings.TargetKmh / Mathf.Max(0.01f, Settings.KmhPerUnit);
-                if (!string.IsNullOrWhiteSpace(Settings.VehicleName)) item.name = Settings.VehicleName;
-                item.hint = "A single-seat hovercraft that glides above the dust.";
-
-                OwnedIndex = slot;
-                CustomIndex = -1;
-                ShipwrightPlugin.L.LogInfo($"took over slot {slot}: '{item.name}' speed {before:F1} -> {item.speed:F1} units (~{Settings.TargetKmh:F0} km/h)");
-            }
-            catch (Exception e) { ShipwrightPlugin.L.LogError("slot setup failed: " + e.Message); }
-        }
-
-        private static string _vanillaPrefab;
+        private static bool _built;
+        private static string _basePrefab;
 
         /// <summary>
-        /// A vehicle's authored prefab names the model the game loads for it. Our kind has
-        /// none, so the shop calls it unavailable; answer with the ride-on's prefab.
+        /// Lunar Roadster's recipe: catalogue arrays are fixed and the shop validates by
+        /// index, so a working new vehicle is an UNUSED vanilla index filled from a real
+        /// one (work/width/depth/reach/turn/capacity), plus an offer in the world list.
         /// </summary>
-        public static bool PrefabPrefix(int __0, ref string __result)
+        internal static void SetupNewVehicle()
         {
-            if (Settings.Mode != "new" || __0 != CustomIndex) return true;
-            __result = _vanillaPrefab;
-            return false;
-        }
-
-        /// <summary>The shop asks for an offer by vehicle index; answer for ours.</summary>
-        public static void OfferForPostfix(int __0, ref MoonWorld.GarageOffer __result)
-        {
-            if (Settings.Mode != "new" || __0 != CustomIndex) return;
-            if (__result != null) return;
+            if (_built || Settings.Mode != "new") return;
             try
             {
-                var offer = new MoonWorld.GarageOffer();
-                offer.vehicle = CustomIndex;
-                offer.price = new Il2CppSystem.Decimal(2000);
-                offer.summary = "A single-seat hovercraft that glides above the dust.";
-                __result = offer;
+                var arr = MoonPrototypeCatalog.Vehicles;
+                if (arr == null || arr.Length == 0) return;
+
+                int baseIdx = Mathf.Clamp(Settings.BaseVehicle, 0, arr.Length - 1);
+                int idx = Mathf.Clamp(Settings.Slot, 0, arr.Length - 1);
+                var src = arr[baseIdx];
+                var it = arr[idx];
+                if (src == null || it == null) { ShipwrightPlugin.L.LogWarning("catalogue item missing"); return; }
+
+                it.name = string.IsNullOrWhiteSpace(Settings.VehicleName) ? "Hover Scooter" : Settings.VehicleName;
+                it.hint = "A single-seat hovercraft that glides above the dust.";
+                it.work = src.work;
+                it.width = src.width;
+                it.depth = src.depth;
+                it.reach = src.reach;
+                it.turn = src.turn;
+                it.capacity = 2;
+                it.speed = Settings.TargetKmh / Mathf.Max(0.01f, Settings.KmhPerUnit);
+
+                try { _basePrefab = MoonPrototypeCatalog.AuthoredPrefab(baseIdx); } catch { }
+
+                OwnedIndex = idx;
+                CustomIndex = idx;
+                _target = idx;
+
+                var offers = MoonWorld.GarageOffers;
+                if (offers != null)
+                {
+                    for (int i = 0; i < offers.Length; i++)
+                    {
+                        var o = offers[i];
+                        if (o != null && o.vehicle == idx) { _built = true; return; }
+                    }
+                    var grown = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<MoonWorld.GarageOffer>(offers.Length + 1);
+                    for (int i = 0; i < offers.Length; i++) grown[i] = offers[i];
+                    var offer = new MoonWorld.GarageOffer();
+                    offer.vehicle = idx;
+                    offer.price = new Il2CppSystem.Decimal(2000);
+                    offer.summary = "A single-seat hovercraft that glides above the dust.";
+                    grown[offers.Length] = offer;
+                    MoonWorld.GarageOffers = grown;
+                }
+
+                _built = true;
+                ShipwrightPlugin.L.LogInfo($"new vehicle: catalogue index {idx} built from {baseIdx} ('{it.name}', {it.speed:F1} units)");
             }
-            catch (Exception e) { ShipwrightPlugin.L.LogWarning("offer lookup failed: " + e.Message); }
+            catch (Exception e) { ShipwrightPlugin.L.LogError("new vehicle setup failed: " + e.Message); }
         }
 
-        internal static void RegisterCustomVehicle()
+        /// <summary>The shop's picture for our card, on the cards it built.</summary>
+        public static void RowArtPostfix(MoonGarageMenu __instance)
         {
+            if (OwnedIndex < 0) return;
             try
             {
-                if (!string.Equals(Settings.Mode, "vehicle", StringComparison.OrdinalIgnoreCase)) return;
-
-                var list = MoonPrototypeCatalog.Vehicles;
-                if (list == null || list.Length == 0) { ShipwrightPlugin.L.LogWarning("catalogue unavailable"); return; }
-
-                try { _vanillaPrefab = MoonPrototypeCatalog.AuthoredPrefab(1); } catch { }
-                var src = list[1];
-                var item = MoonPrototypeCatalog.V(
-                    string.IsNullOrWhiteSpace(Settings.VehicleName) ? "Hovercraft" : Settings.VehicleName,
-                    src.work,
-                    Settings.TargetKmh / Mathf.Max(0.01f, Settings.KmhPerUnit),
-                    src.turn,
-                    src.capacity,
-                    1000f);
-                if (item == null) { ShipwrightPlugin.L.LogWarning("catalogue factory returned null"); return; }
-                item.hint = "A two-seat hovercraft that rides above the dust.";
-
-                // The catalogue is a fixed Il2Cpp array, so publish a grown copy.
-                int n = list.Length;
-                var grown = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<MoonPrototypeCatalog.Item>(n + 1);
-                for (int i = 0; i < n; i++) grown[i] = list[i];
-                grown[n] = item;
-                MoonPrototypeCatalog.Vehicles = grown;
-                CustomIndex = n;
-                ShipwrightPlugin.L.LogInfo($"registered custom vehicle index {CustomIndex} '{item.name}' speed={item.speed:F1} capacity={item.capacity}");
+                var art = Portrait();
+                if (art == null) return;
+                var cards = __instance.cards;
+                if (cards == null) return;
+                for (int i = 0; i < cards.Count; i++)
+                {
+                    var c = cards.get_Item(i);
+                    if (c == null || c.vehicle != OwnedIndex) continue;
+                    if (c.art != null) { c.art.sprite = art; c.art.enabled = true; }
+                }
             }
-            catch (Exception e) { ShipwrightPlugin.L.LogError("custom vehicle registration failed: " + e.Message); }
+            catch (Exception e) { ShipwrightPlugin.L.LogWarning("card art failed: " + e.Message); }
+        }
+
+        /// <summary>Offer lookup happens before the page is built; make sure we exist first.</summary>
+        public static void OfferForPrefix() { SetupNewVehicle(); }
+
+        /// <summary>The shop asks for the page before anything else; build our vehicle then.</summary>
+        public static void BuildPrefix() { SetupNewVehicle(); }
+        public static void SetupHook() { SetupNewVehicle(); }
+
+        public static void PrefabPostfix(int __0, ref string __result)
+        {
+            if (Settings.Mode != "new" || __0 != OwnedIndex || _basePrefab == null) return;
+            __result = _basePrefab;
         }
 
         private static void ApplySpeed()
@@ -860,7 +877,7 @@ namespace Shipwright
         /// </summary>
         public static void RowPrefix(Il2CppSystem.Collections.Generic.List<MoonWorld.GarageOffer> __1)
         {
-            if (Settings.Mode != "new") return;          // slot mode sells an offer the shop already has
+            return;                                       // offers go into the world before Build
             int sell = CustomIndex;
             if (sell < 0 || __1 == null) return;
             try
@@ -934,8 +951,7 @@ namespace Shipwright
         // case, so we answer it ourselves and skip the original.
         public static bool Prefix(MoonPrototypeModels __instance, int index, Transform parent, ref GameObject __result)
         {
-            if (OwnedIndex < 0 || index != OwnedIndex) return true;
-            if (string.Equals(Settings.Mode, "off", StringComparison.OrdinalIgnoreCase)) return true;
+            return true;   // the postfix builds the body (it also hides the vanilla renderers)
             try
             {
                 __result = BuildHoverboard(null, parent);
