@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "3.4.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "4.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -67,8 +67,8 @@ namespace Shipwright
             Settings.VehicleName = _name.Value;
             Settings.TargetKmh = _targetKmh.Value;
             Settings.KmhPerUnit = _kmhPerUnit.Value;
-            _footprint = Config.Bind("Ride", "FootprintScale", 0.55f,
-                "Body size as a fraction of the base vehicle's bounding box. The Ride-on sweeper is 3.4 m long, so 1.0 is absurdly big.");
+            _footprint = Config.Bind("Ride", "SizeScale", 1.0f,
+                "Body size multiplier on top of the rider-relative size (1.0 = 1.55 m long deck for a 1.3 m rider).");
             Settings.Footprint = _footprint.Value;
             _useObj = Config.Bind("Model", "UseObjModel", false,
                 "Try the OBJ body through Moon Framework's AttachModel. Off: the framework rejects this mesh with ArgumentOutOfRangeException.");
@@ -93,7 +93,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 3.4.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 4.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -113,7 +113,7 @@ namespace Shipwright
         public static string VehicleName = "Hovercraft";
         public static float TargetKmh = 70f;
         public static float KmhPerUnit = 0.82f;
-        public static float Footprint = 0.55f;
+        public static float Footprint = 1.0f;
         public static bool UseObj = false;
     }
 
@@ -202,7 +202,7 @@ namespace Shipwright
                 if (dist > 1.4f) return;                    // only align when he is standing on it
 
                 var local = anchor.InverseTransformDirection(pv.transform.position - anchor.position);
-                float seatZ = -0.42f * transform.localScale.z;
+                float seatZ = -0.30f * transform.localScale.z;
                 var p = transform.localPosition;
                 transform.localPosition = new Vector3(local.x, p.y, local.z - seatZ);
                 _aligned = true;
@@ -543,22 +543,19 @@ namespace Shipwright
                 if (t.parent != host) t.SetParent(host, false);
                 t.localRotation = Quaternion.identity;
 
-                // Our reference body is 0.74 wide and 2.0 long; scale it to the real
-                // vehicle, keeping vertical scale at 1 so the deck stays a deck.
-                float sx = 1f, sz = 1f;
-                if (vanillaSize.x > 0.1f && vanillaSize.z > 0.1f)
-                {
-                    sx = Mathf.Clamp(vanillaSize.x * Settings.Footprint / 0.74f, 0.4f, 1.6f);
-                    sz = Mathf.Clamp(vanillaSize.z * Settings.Footprint / 2.00f, 0.4f, 1.6f);
-                }
-                t.localScale = new Vector3(sx, 1f, sz);
+                // Uniform scale, sized to the rider rather than to the sweeper: a 3.4 m
+                // vehicle forced non-uniform x/z stretch, which is what threw the
+                // proportions and the balance off.
+                float rider = RiderHeight();
+                float scale = Mathf.Clamp(rider / 1.30f, 0.70f, 1.30f) * Settings.Footprint;
+                t.localScale = new Vector3(scale, scale, scale);
 
                 // Alignment is done at runtime (HoverBob): at this point the model is
                 // still at the world origin, so the player looks ~2 km away and any offset
                 // computed here is garbage.
                 var localPos = new Vector3(0f, vanillaBase + 0.05f, 0f);
                 t.localPosition = localPos;
-                ShipwrightPlugin.L.LogInfo($"body scaled to vehicle: x{sx:F2} z{sz:F2}, deck y={t.localPosition.y:F2}");
+                ShipwrightPlugin.L.LogInfo($"body: rider={rider:F2} m, uniform scale {scale:F2}, deck y={t.localPosition.y:F2}");
 
                 int shown = 0;
                 foreach (var r in built.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true))
@@ -673,6 +670,30 @@ namespace Shipwright
             }
         }
 
+        /// <summary>Rider height from their collider, so the craft is sized to a person.</summary>
+        private static float RiderHeight()
+        {
+            try
+            {
+                var visuals = UnityEngine.Object.FindObjectsOfType(Il2CppType.Of<MoonPlayerVisual>());
+                if (visuals != null && visuals.Length > 0)
+                {
+                    var pv = visuals[0].TryCast<MoonPlayerVisual>();
+                    if (pv != null)
+                    {
+                        var col = pv.GetComponent(Il2CppType.Of<Collider>()).TryCast<Collider>();
+                        if (col != null && col.bounds.size.y > 0.3f)
+                        {
+                            ShipwrightPlugin.L.LogInfo($"rider collider height {col.bounds.size.y:F2} m");
+                            return col.bounds.size.y;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return 1.30f;
+        }
+
         /// <summary>The game's own materials (shell/dark/orange/metal/cyan/glass), read by reflection.</summary>
         private static Material GameMat(string field, Color fallback)
         {
@@ -747,50 +768,70 @@ namespace Shipwright
             var cyan  = GameMat("cyan",  new Color(0.10f, 0.85f, 1.00f));
             var glass = GameMat("glass", new Color(0.55f, 0.85f, 0.95f));
 
-            // Deck: long, dark, with rounded ends (cylinders read smoother than boxes).
-            Part(root.transform, "Deck", PrimitiveType.Cube, new Vector3(0f, 0f, 0f), new Vector3(0.62f, 0.10f, 1.70f), dark);
-            var noseCap = Part(root.transform, "DeckNose", PrimitiveType.Cylinder, new Vector3(0f, 0f, 0.85f), new Vector3(0.62f, 0.05f, 0.62f), dark);
-            noseCap.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            var tailCap = Part(root.transform, "DeckTail", PrimitiveType.Cylinder, new Vector3(0f, 0f, -0.85f), new Vector3(0.62f, 0.05f, 0.62f), dark);
-            tailCap.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            // Reference body, 1.0 scale = 1.55 m long and 0.62 wide. Everything below is
+            // placed so the rider stands at z = -0.30 and the wheel is 0.40 m ahead of them.
+            const float SeatZ = -0.30f;
+            const float WheelZ = 0.10f;
 
-            // Grip surface.
-            Part(root.transform, "Grip", PrimitiveType.Cube, new Vector3(0f, 0.06f, 0f), new Vector3(0.46f, 0.02f, 1.30f), shell);
+            // Hull: low, wide, rounded ends. Wide relative to length keeps it stable.
+            Part(root.transform, "Deck", PrimitiveType.Cube, new Vector3(0f, 0f, 0f), new Vector3(0.62f, 0.09f, 1.35f), dark);
+            var nose = Part(root.transform, "DeckNose", PrimitiveType.Cylinder, new Vector3(0f, 0f, 0.68f), new Vector3(0.62f, 0.045f, 0.62f), dark);
+            nose.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            var tail = Part(root.transform, "DeckTail", PrimitiveType.Cylinder, new Vector3(0f, 0f, -0.68f), new Vector3(0.62f, 0.045f, 0.62f), dark);
+            tail.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
 
-            // Front nacelle: the tall rounded column from the reference.
-            var neck = Part(root.transform, "Nacelle", PrimitiveType.Cylinder, new Vector3(0f, 0.42f, 0.72f), new Vector3(0.42f, 0.34f, 0.42f), dark);
-            neck.transform.localRotation = Quaternion.identity;
-            var cap = Part(root.transform, "NacelleCap", PrimitiveType.Sphere, new Vector3(0f, 0.60f, 0.72f), new Vector3(0.42f, 0.30f, 0.42f), dark);
-            Part(root.transform, "NacelleTrim", PrimitiveType.Cylinder, new Vector3(0f, 0.30f, 0.72f), new Vector3(0.45f, 0.02f, 0.45f), metal);
+            // Deck surface and side rails.
+            Part(root.transform, "Surface", PrimitiveType.Cube, new Vector3(0f, 0.05f, 0f), new Vector3(0.50f, 0.02f, 1.15f), shell);
+            foreach (var x in new[] { -0.30f, 0.30f })
+                Part(root.transform, "Rail", PrimitiveType.Cube, new Vector3(x, 0.06f, 0f), new Vector3(0.035f, 0.03f, 1.30f), metal);
 
-            // Handlebars above the nacelle.
-            Part(root.transform, "Bars", PrimitiveType.Cube, new Vector3(0f, 0.92f, 0.74f), new Vector3(0.72f, 0.05f, 0.05f), metal);
-            foreach (var x in new[] { -0.34f, 0.34f })
+            // Seat: the rider stands here, so it is the anchor.
+            Part(root.transform, "Seat", PrimitiveType.Cube, new Vector3(0f, 0.09f, SeatZ), new Vector3(0.42f, 0.06f, 0.40f), shell);
+
+            // Steering column + wheel, one hand-span in front of the seat.
+            Part(root.transform, "Column", PrimitiveType.Cube, new Vector3(0f, 0.30f, WheelZ + 0.06f), new Vector3(0.06f, 0.42f, 0.06f), metal);
+            var wheelRoot = new GameObject("SteerWheel");
+            wheelRoot.transform.SetParent(root.transform, false);
+            wheelRoot.transform.localPosition = new Vector3(0f, 0.54f, WheelZ);
+            wheelRoot.transform.localRotation = Quaternion.Euler(-16f, 0f, 0f);
+            var disc = Part(wheelRoot.transform, "WheelDisc", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.30f, 0.016f, 0.30f), dark);
+            disc.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            var hub = Part(wheelRoot.transform, "Hub", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.08f, 0.026f, 0.08f), metal);
+            hub.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            foreach (var x in new[] { -0.26f, 0.26f })
             {
-                var grip = Part(root.transform, "BarGrip", PrimitiveType.Cylinder, new Vector3(x, 0.92f, 0.74f), new Vector3(0.045f, 0.09f, 0.045f), dark);
+                var grip = Part(wheelRoot.transform, "Grip", PrimitiveType.Cylinder, new Vector3(x, 0f, 0f), new Vector3(0.045f, 0.075f, 0.045f), dark);
                 grip.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
             }
-            Part(root.transform, "Stem", PrimitiveType.Cube, new Vector3(0f, 0.78f, 0.73f), new Vector3(0.06f, 0.28f, 0.06f), metal);
 
-            // Seat pad at the back.
-            Part(root.transform, "Seat", PrimitiveType.Cube, new Vector3(0f, 0.08f, -0.42f), new Vector3(0.40f, 0.05f, 0.44f), shell);
+            // Small dash between seat and wheel.
+            Part(root.transform, "Dash", PrimitiveType.Cube, new Vector3(0f, 0.26f, WheelZ - 0.06f), new Vector3(0.34f, 0.08f, 0.10f), metal);
+            Part(root.transform, "Screen", PrimitiveType.Cube, new Vector3(0f, 0.38f, WheelZ - 0.05f), new Vector3(0.30f, 0.16f, 0.02f), glass);
 
-            // Blue underglow: two long strips plus a ring under each pad.
-            foreach (var z in new[] { -0.50f, 0f, 0.50f })
+            // Underglow: strips along the hull edges and a ring under each pad.
+            foreach (var x in new[] { -0.28f, 0.28f })
+                Part(root.transform, "GlowEdge", PrimitiveType.Cube, new Vector3(x, -0.05f, 0f), new Vector3(0.02f, 0.01f, 1.30f), cyan);
+            Part(root.transform, "GlowNose", PrimitiveType.Cube, new Vector3(0f, -0.05f, 0.62f), new Vector3(0.34f, 0.01f, 0.10f), cyan);
+            Part(root.transform, "GlowTail", PrimitiveType.Cube, new Vector3(0f, -0.05f, -0.62f), new Vector3(0.34f, 0.01f, 0.10f), cyan);
+
+            // Hover pads: skirt, lit ring, plume.
+            foreach (var z in new[] { -0.46f, 0.46f })
             {
-                Part(root.transform, "GlowStrip", PrimitiveType.Cube, new Vector3(0f, -0.055f, z), new Vector3(0.10f, 0.01f, 0.42f), cyan);
-            }
-            Part(root.transform, "GlowEdgeL", PrimitiveType.Cube, new Vector3(-0.28f, -0.05f, 0f), new Vector3(0.02f, 0.01f, 1.60f), cyan);
-            Part(root.transform, "GlowEdgeR", PrimitiveType.Cube, new Vector3(0.28f, -0.05f, 0f), new Vector3(0.02f, 0.01f, 1.60f), cyan);
-
-            // Hover pads with glow discs and plumes.
-            foreach (var z in new[] { -0.62f, 0.62f })
-            {
-                Part(root.transform, "Skirt", PrimitiveType.Cylinder, new Vector3(0f, -0.11f, z), new Vector3(0.40f, 0.015f, 0.40f), dark);
-                Part(root.transform, "SkirtGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.13f, z), new Vector3(0.31f, 0.005f, 0.31f), cyan);
+                Part(root.transform, "Skirt", PrimitiveType.Cylinder, new Vector3(0f, -0.10f, z), new Vector3(0.36f, 0.014f, 0.36f), dark);
+                Part(root.transform, "SkirtGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.118f, z), new Vector3(0.28f, 0.005f, 0.28f), cyan);
                 var plume = Part(root.transform, z < 0 ? "PadPlumeA" : "PadPlumeB", PrimitiveType.Cylinder,
-                    new Vector3(0f, -0.28f, z), new Vector3(0.24f, 0.14f, 0.24f), cyan);
+                    new Vector3(0f, -0.25f, z), new Vector3(0.22f, 0.12f, 0.22f), cyan);
                 plume.name = z < 0 ? "PadPlumeA" : "PadPlumeB";
+            }
+
+            // Rear thrusters under the tail.
+            for (int i = 0; i < 2; i++)
+            {
+                var x = i == 0 ? -0.17f : 0.17f;
+                var nozzle = Part(root.transform, "Nozzle", PrimitiveType.Cylinder, new Vector3(x, -0.05f, -0.72f), new Vector3(0.10f, 0.07f, 0.10f), metal);
+                nozzle.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                var ex = Part(root.transform, i == 0 ? "ExhaustA" : "ExhaustB", PrimitiveType.Cylinder, new Vector3(x, -0.05f, -0.80f), new Vector3(0.07f, 0.010f, 0.07f), cyan);
+                ex.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
             }
 
             return root;
