@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "13.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "13.3.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -169,7 +169,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 13.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 13.3.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -688,6 +688,22 @@ namespace Shipwright
         // vanilla root made the whole vehicle render as nothing.
         private static bool _offerAdded;
         private static bool _flying;
+        private static bool _standPilotLogged;
+
+        /// <summary>Is the local player standing on (or right beside) this craft?</summary>
+        private static bool PlayerOnBoard(MoonPrototypeVehicle v)
+        {
+            try
+            {
+                var visuals = UnityEngine.Object.FindObjectsOfType(Il2CppType.Of<MoonPlayerVisual>());
+                if (visuals == null || visuals.Length == 0) return false;
+                var pv = visuals[0].TryCast<MoonPlayerVisual>();
+                if (pv == null) return false;
+                float d = Vector3.Distance(pv.transform.position, v.transform.position);
+                return d < 2.5f;
+            }
+            catch { return false; }
+        }
         internal static bool IsFlying => _flying;
         private static float _nextFlightLog;
 
@@ -699,10 +715,24 @@ namespace Shipwright
         public static bool FixedUpdatePrefix(MoonPrototypeVehicle __instance)
         {
             if (!Settings.Fly || __instance == null) return true;
-            if (!__instance.IsDriven)
+
+            bool driven = __instance.IsDriven;
+            bool aboard = driven || PlayerOnBoard(__instance);
+
+            if (!aboard)
             {
-                if (Time.time >= _nextFlightLog) { _nextFlightLog = Time.time + 5f; ShipwrightPlugin.L.LogInfo("flight idle: nobody driving"); }
+                if (Time.time >= _nextFlightLog)
+                {
+                    _nextFlightLog = Time.time + 5f;
+                    var n = __instance.gameObject != null ? __instance.gameObject.name : "?";
+                    ShipwrightPlugin.L.LogInfo($"flight idle: '{n}' driven={driven} aboard=false");
+                }
                 return true;
+            }
+            if (!driven && !_standPilotLogged)
+            {
+                _standPilotLogged = true;
+                ShipwrightPlugin.L.LogInfo("piloting on foot: the player is standing on the craft");
             }
             if (!IsOurCraft(__instance))
             {
