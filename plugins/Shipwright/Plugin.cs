@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "14.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "15.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -177,7 +177,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 14.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 15.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -749,6 +749,12 @@ namespace Shipwright
 
             if (!aboard)
             {
+                try
+                {
+                    var rbp = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                    if (rbp != null && !rbp.isKinematic) { rbp.isKinematic = true; rbp.linearVelocity = Vector3.zero; rbp.angularVelocity = Vector3.zero; }
+                }
+                catch { }
                 if (Time.time >= _nextFlightLog)
                 {
                     _nextFlightLog = Time.time + 5f;
@@ -757,6 +763,13 @@ namespace Shipwright
                 }
                 return true;
             }
+            try
+            {
+                var rbd = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                if (rbd != null && rbd.isKinematic) rbd.isKinematic = false;
+            }
+            catch { }
+
             if (!driven && !_standPilotLogged)
             {
                 _standPilotLogged = true;
@@ -772,6 +785,13 @@ namespace Shipwright
             {
                 var rb = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
                 if (rb == null) return true;
+
+                foreach (var c in __instance.GetComponentsInChildren(Il2CppType.Of<Component>(), true))
+                {
+                    // nothing on this craft may knock a player out
+                    var comp = c.TryCast<Component>();
+                    if (comp != null && comp.GetIl2CppType().Name == "MoonVehicleRunOver") { UnityEngine.Object.Destroy(comp); }
+                }
 
                 if (!_flying)
                 {
@@ -1133,6 +1153,7 @@ namespace Shipwright
                 // proportions and the balance off.
                 float rider = RiderHeight();
                 float scale = Mathf.Clamp(rider / 1.30f, 0.70f, 1.30f) * Settings.Footprint;
+                if (vanillaSize.z > 0.5f) scale = Mathf.Min(scale, vanillaSize.z * 0.42f / 1.55f);
                 t.localScale = new Vector3(scale, scale, scale);
 
                 // Alignment is done at runtime (HoverBob): at this point the model is
