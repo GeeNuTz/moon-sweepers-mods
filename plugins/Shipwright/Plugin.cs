@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "18.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "18.3.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -179,7 +179,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 18.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 18.3.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -1335,8 +1335,8 @@ namespace Shipwright
             Shader sh = null;
             foreach (var n in new[]
             {
-                "Universal Render Pipeline/Lit",
                 "Universal Render Pipeline/Unlit",
+                "Universal Render Pipeline/Lit",
                 "Universal Render Pipeline/Simple Lit",
                 "Sprites/Default",
                 "Standard",
@@ -1361,7 +1361,7 @@ namespace Shipwright
             }
             catch { }
             _mats[key] = mat;
-            ShipwrightPlugin.L.LogInfo($"material '{name}' on shader '{(sh != null ? sh.name : "fallback")}'");
+            ShipwrightPlugin.L.LogInfo($"material '{name}' shader='{(sh != null ? sh.name : "fallback")}' base={(sh != null ? (mat.HasProperty("_BaseColor") ? mat.GetColor("_BaseColor").ToString() : "n/a") : "n/a")}");
             return mat;
         }
 
