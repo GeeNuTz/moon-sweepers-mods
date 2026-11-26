@@ -101,7 +101,7 @@ namespace Shipwright
             _slot = Config.Bind("Ride", "NewVehicleIndex", 2,
                 "Catalogue vehicle to take over in 'slot' mode: 0 Push sweeper, 1 Ride-on, 2 Compact rover, 3 Long-range scout, 4 Crew transport.");
             Settings.Slot = _slot.Value;
-            VehicleModelPatch.LogActions();
+            HoverBob.LogActions();
             VehicleModelPatch.SetupNewVehicle();
             VehicleModelPatch.ReapplyToWorld();
             _altitude = Config.Bind("Ride", "HoverAltitude", 0.6f,
