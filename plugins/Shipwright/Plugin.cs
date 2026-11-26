@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "6.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "6.3.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -100,6 +100,14 @@ namespace Shipwright
                 }
                 else Log.LogWarning("MoonWorld.get_GarageVehicleMask not found");
 
+                var row = AccessTools.Method(typeof(MoonGarageMenu), "Row");
+                if (row != null)
+                {
+                    harmony.Patch(row, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.RowPrefix))));
+                    Log.LogInfo("patched MoonGarageMenu.Row for the offer list");
+                }
+                else Log.LogWarning("MoonGarageMenu.Row not found");
+
                 var offers = AccessTools.Method(typeof(MoonWorld), "get_GarageOffers");
                 if (offers != null)
                 {
@@ -119,7 +127,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 6.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 6.3.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -564,6 +572,36 @@ namespace Shipwright
         // its children), hide its renderers, and hang our body on it. Destroying the
         // vanilla root made the whole vehicle render as nothing.
         private static bool _offerAdded;
+        private static bool _rowLogged;
+
+        /// <summary>
+        /// The garage renders rows from a List&lt;GarageOffer&gt; that it builds itself;
+        /// the MoonWorld getters are never called. Add our offer to that list before it
+        /// is rendered.
+        /// </summary>
+        public static void RowPrefix(Il2CppSystem.Collections.Generic.List<MoonWorld.GarageOffer> __1)
+        {
+            if (CustomIndex < 0 || __1 == null) return;
+            try
+            {
+                var list = __1;
+                int n = list.Count;
+                for (int i = 0; i < n; i++)
+                {
+                    var o = list.get_Item(i);
+                    if (o != null && o.vehicle == CustomIndex) return;
+                }
+
+                var offer = new MoonWorld.GarageOffer();
+                offer.vehicle = CustomIndex;
+                offer.price = new Il2CppSystem.Decimal(1000);
+                offer.summary = "A two-seat hovercraft that rides above the dust.";
+                list.Add(offer);
+                _offerAdded = true;
+                ShipwrightPlugin.L.LogInfo($"garage row list: had {n} offers, added vehicle {CustomIndex}");
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogWarning("row inject failed: " + e.Message); }
+        }
 
         /// <summary>The garage filters offers through a bitmask; include our index.</summary>
         public static void MaskPostfix(ref int __result)
