@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "15.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "15.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -177,7 +177,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 15.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 15.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -715,6 +715,7 @@ namespace Shipwright
         // vanilla root made the whole vehicle render as nothing.
         private static bool _offerAdded;
         private static bool _flying;
+        private static float _awaySince = -1f;
         private static bool _standPilotLogged;
 
         /// <summary>Is the local player standing on (or right beside) this craft?</summary>
@@ -745,16 +746,13 @@ namespace Shipwright
 
             if (!IsOurCraft(__instance)) return true;     // never take a vanilla vehicle over
             bool driven = __instance.IsDriven;
-            bool aboard = driven || PlayerOnBoard(__instance);
+            bool near = driven || PlayerOnBoard(__instance);
+            bool aboard = _flying ? (_awaySince < 0f || Time.time - _awaySince < 2f) : near;
+            if (near) _awaySince = -1f;
+            else if (_awaySince < 0f) _awaySince = Time.time;
 
             if (!aboard)
             {
-                try
-                {
-                    var rbp = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
-                    if (rbp != null && !rbp.isKinematic) { rbp.isKinematic = true; rbp.linearVelocity = Vector3.zero; rbp.angularVelocity = Vector3.zero; }
-                }
-                catch { }
                 if (Time.time >= _nextFlightLog)
                 {
                     _nextFlightLog = Time.time + 5f;
@@ -763,13 +761,6 @@ namespace Shipwright
                 }
                 return true;
             }
-            try
-            {
-                var rbd = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
-                if (rbd != null && rbd.isKinematic) rbd.isKinematic = false;
-            }
-            catch { }
-
             if (!driven && !_standPilotLogged)
             {
                 _standPilotLogged = true;
@@ -796,6 +787,7 @@ namespace Shipwright
                 if (!_flying)
                 {
                     _flying = true;
+                    if (rb.isKinematic) rb.isKinematic = false;
                     rb.useGravity = false;
                     rb.constraints = RigidbodyConstraints.None;
                     rb.angularVelocity = Vector3.zero;
