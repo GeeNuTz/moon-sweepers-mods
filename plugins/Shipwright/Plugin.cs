@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "7.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "7.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -56,7 +56,15 @@ namespace Shipwright
             _speed = Config.Bind("Ride", "SpeedMultiplier", 2.2f, "Multiplies the base vehicle's catalogue speed.");
             _noClean = Config.Bind("Ride", "DisableCleaning", true, "Turn off the sweeper's cleaning parts so it is a ride, not a sweeper.");
 
-            Settings.Mode = _mode.Value;
+            var rawMode = (_mode.Value ?? "").Trim();
+            if (rawMode.Equals("off", StringComparison.OrdinalIgnoreCase)) Settings.Mode = "off";
+            else if (rawMode.Equals("hoverboard", StringComparison.OrdinalIgnoreCase)) Settings.Mode = "hoverboard";
+            else
+            {
+                Settings.Mode = "vehicle";
+                if (rawMode.Length > 0 && !rawMode.Equals("vehicle", StringComparison.OrdinalIgnoreCase))
+                    Log.LogWarning($"Model.Mode '{rawMode}' is not a mode (vehicle | hoverboard | off); using 'vehicle'. The vehicle's display name is Ride.VehicleName.");
+            }
             Settings.Match = _match.Value;
             Settings.Lift = _lift.Value;
             Settings.Bob = _bob.Value;
@@ -131,7 +139,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 7.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 7.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
