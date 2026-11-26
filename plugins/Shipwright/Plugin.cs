@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "16.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "16.2.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -178,7 +178,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 16.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 16.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -318,19 +318,35 @@ namespace Shipwright
         /// Straightens the vehicle whenever it is not flying: the borrowed chassis tips over on
         /// spawns and landings, and a hovercraft has no wheels to recover by itself.
         /// </summary>
+        private float _nextUprightLog;
+
         private void KeepUpright()
         {
             try
             {
-                if (VehicleModelPatch.IsFlying) return;
                 var rb = GetComponentInParent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
-                if (rb == null || rb.isKinematic) return;
+                if (rb == null)
+                {
+                    // the body may hang off a child of the vehicle root instead
+                    var root = transform.root;
+                    var all = root.GetComponentsInChildren(Il2CppType.Of<Rigidbody>(), true);
+                    foreach (var o in all) { var c = o.TryCast<Rigidbody>(); if (c != null) { rb = c; break; } }
+                }
+
+                if (Time.time >= _nextUprightLog)
+                {
+                    _nextUprightLog = Time.time + 2f;
+                    float d = rb != null ? Vector3.Dot(rb.rotation * Vector3.up, Vector3.up) : -2f;
+                    ShipwrightPlugin.L.LogInfo($"upright check: rb={(rb != null)} dot={d:F2} flying={VehicleModelPatch.IsFlying} kinematic={(rb != null && rb.isKinematic)}");
+                }
+
+                if (rb == null || rb.isKinematic || VehicleModelPatch.IsFlying) return;
                 if (Vector3.Dot(rb.rotation * Vector3.up, Vector3.up) > 0.93f) return;
                 rb.rotation = Quaternion.Euler(0f, rb.rotation.eulerAngles.y, 0f);
                 rb.angularVelocity = Vector3.zero;
                 ShipwrightPlugin.L.LogInfo("uprighted the craft");
             }
-            catch { }
+            catch (Exception e) { ShipwrightPlugin.L.LogWarning("upright failed: " + e.Message); }
         }
 
         /// <summary>Slides the body so the seat sits under the rider, measured in world space.</summary>
