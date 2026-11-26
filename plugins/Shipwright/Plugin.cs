@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "17.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "18.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -179,7 +179,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 17.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 18.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -843,22 +843,20 @@ namespace Shipwright
         {
             if (!Settings.Fly || __instance == null) return true;
 
-            if (!IsOurCraft(__instance)) return true;     // never take a vanilla vehicle over
+            if (OwnedIndex >= 0 && __instance.Index != OwnedIndex && !IsOurCraft(__instance)) return true;
 
-            if (!_flying)
+            try
             {
-                try
+                var rbu = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                if (rbu != null && !rbu.isKinematic && Vector3.Dot(rbu.rotation * Vector3.up, Vector3.up) < 0.93f)
                 {
-                    var rbu = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
-                    if (rbu != null && !rbu.isKinematic && Vector3.Dot(rbu.rotation * Vector3.up, Vector3.up) < 0.93f)
-                    {
-                        rbu.rotation = Quaternion.Euler(0f, rbu.rotation.eulerAngles.y, 0f);
-                        rbu.angularVelocity = Vector3.zero;
-                        ShipwrightPlugin.L.LogInfo("righted the parked craft");
-                    }
+                    rbu.rotation = Quaternion.Euler(0f, rbu.rotation.eulerAngles.y, 0f);
+                    rbu.angularVelocity = Vector3.zero;
+                    ShipwrightPlugin.L.LogInfo("righted the craft");
                 }
-                catch { }
             }
+            catch { }
+
             bool driven = __instance.IsDriven;
             bool near = driven || PlayerOnBoard(__instance);
             bool aboard = _flying ? (_awaySince < 0f || Time.time - _awaySince < 2f) : near;
@@ -1297,30 +1295,10 @@ namespace Shipwright
                     ShipwrightPlugin.L.LogInfo($"cleaning components disabled: {off}");
                 }
 
-                if (Settings.Bob)
-                {
-                    var bob = built.AddComponent(Il2CppType.Of<HoverBob>()).TryCast<HoverBob>();
-                    if (bob != null)
-                    {
-                        // In 'new' mode the body sits flush on the chassis; any local rise
-                        // moves the mesh but not the rider, which is what looked like a
-                        // scooter floating under a parked astronaut.
-                        bob.BaseY = Settings.Mode == "new" ? 0f : t.localPosition.y;
-                        t.localPosition = new Vector3(t.localPosition.x, bob.BaseY, t.localPosition.z);
-                        bob.ExhaustA = t.Find("ExhaustA");
-                        bob.ExhaustB = t.Find("ExhaustB");
-                        var pads = new List<Transform>();
-                        for (int i = 0; i < t.childCount; i++)
-                        {
-                            var child = t.GetChild(i);
-                            if (child != null && child.name == "SkirtGlow") pads.Add(child);
-                        }
-                        bob.Pads = pads.ToArray();
-                        bob.PadPlumeA = t.Find("PadPlumeA");
-                        bob.PadPlumeB = t.Find("PadPlumeB");
-                        ShipwrightPlugin.L.LogInfo($"hover pads found: {pads.Count}, pad plumes {(bob.PadPlumeA != null && bob.PadPlumeB != null ? "wired" : "missing")}");
-                    }
-                }
+                // No injected MonoBehaviour: LunarLink renames our types on reload and
+                // Il2CppType.Of then fails, which is why the body was never built after a
+                // reload. The body is placed flush on the chassis instead.
+                if (Settings.Mode == "new") t.localPosition = new Vector3(t.localPosition.x, 0f, t.localPosition.z);
 
                 ShipwrightPlugin.L.LogInfo($"hover body on kind {index}: parts={built.transform.childCount} renderers={shown} vanillaRenderersHidden={hidden} lift={Settings.Lift:F2}");
             }
