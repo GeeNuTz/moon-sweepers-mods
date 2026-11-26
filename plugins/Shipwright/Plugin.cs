@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "5.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "5.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -102,7 +102,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 5.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 5.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -141,6 +141,29 @@ namespace Shipwright
         public Transform PadPlumeB;
         private Rigidbody _rb;
         private bool _rbSearched;
+        private MoonPrototypeVehicle _proto;
+        private bool _cleaningLogged;
+
+        private MoonPrototypeVehicle NearestVehicle()
+        {
+            try
+            {
+                var all = UnityEngine.Object.FindObjectsOfType(Il2CppType.Of<MoonPrototypeVehicle>());
+                if (all == null) return null;
+                MoonPrototypeVehicle best = null;
+                float bestD = 8f;
+                foreach (var o in all)
+                {
+                    var v = o.TryCast<MoonPrototypeVehicle>();
+                    if (v == null) continue;
+                    float d = Vector3.Distance(v.transform.position, transform.position);
+                    if (d < bestD) { bestD = d; best = v; }
+                }
+                if (best != null) ShipwrightPlugin.L.LogInfo($"vehicle component found {bestD:F1} m away (driven={best.IsDriven})");
+                return best;
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogWarning("vehicle lookup failed: " + e.Message); return null; }
+        }
         private float _nextAltLog;
 
         private float _phase;
@@ -228,7 +251,12 @@ namespace Shipwright
             if (!_rbSearched)
             {
                 _rbSearched = true;
-                _rb = GetComponentInParent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                var pv = _proto;
+                _rb = pv != null
+                    ? pv.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>()
+                    : GetComponentInParent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                if (_rb == null && pv != null)
+                    _rb = pv.GetComponentInChildren(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
                 ShipwrightPlugin.L.LogInfo(_rb != null ? "flight: vehicle rigidbody found" : "flight: no rigidbody, staying grounded");
             }
             if (_rb == null) return;
@@ -236,13 +264,26 @@ namespace Shipwright
 
             // Parked craft must stay parked: no thrust and no altitude hold unless a
             // driver is in it, otherwise it copies the player's movement from afar.
-            bool driven = false;
-            try
+            if (_proto == null) _proto = NearestVehicle();
+            var proto = _proto;
+
+            // Cleaning is a property on the vehicle, not a component: clear it.
+            if (Settings.NoClean && proto != null)
             {
-                var proto = GetComponentInParent(Il2CppType.Of<MoonPrototypeVehicle>()).TryCast<MoonPrototypeVehicle>();
-                if (proto != null) driven = proto.IsDriven;
+                try
+                {
+                    if (proto.Cleaning)
+                    {
+                        proto.Cleaning = false;
+                        if (!_cleaningLogged) { _cleaningLogged = true; ShipwrightPlugin.L.LogInfo("cleaning switched off via MoonPrototypeVehicle.Cleaning"); }
+                    }
+                }
+                catch (Exception e) { ShipwrightPlugin.L.LogWarning("cleaning off failed: " + e.Message); }
             }
-            catch { }
+
+            bool driven = proto != null && proto.IsDriven;
+            if (proto != null && Time.time >= _nextAltLog)
+                ShipwrightPlugin.L.LogInfo($"vehicle state: driven={proto.IsDriven} cleaning={proto.Cleaning} speed={proto.Speed:F2} forward={proto.ForwardSpeed:F2} max={proto.MaximumSpeed:F2} cruise={proto.CruiseSpeed:F2}");
 
             if (!driven)
             {
