@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "18.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "18.2.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -179,7 +179,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 18.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 18.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -1347,11 +1347,19 @@ namespace Shipwright
             }
 
             var mat = sh != null ? new Material(sh) : Mat(null, color);
-            mat.color = color;
-            if (sh != null && sh.name.Contains("Lit"))
+
+            // URP reads _BaseColor; Material.color writes _Color, which URP ignores — that is
+            // why every part came out shader-default white. Set both, plus the URP props.
+            try { mat.color = color; } catch { }
+            try { mat.SetColor("_BaseColor", color); } catch { }
+            try { mat.SetFloat("_Smoothness", 0.35f); mat.SetFloat("_Metallic", 0.15f); } catch { }
+            try
             {
-                try { mat.EnableKeyword("_EMISSION"); mat.SetColor("_EmissionColor", color * 0.6f); } catch { }
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", color * 0.25f);
+                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             }
+            catch { }
             _mats[key] = mat;
             ShipwrightPlugin.L.LogInfo($"material '{name}' on shader '{(sh != null ? sh.name : "fallback")}'");
             return mat;
