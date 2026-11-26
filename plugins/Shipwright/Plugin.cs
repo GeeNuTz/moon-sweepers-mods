@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "5.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "6.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -78,6 +78,7 @@ namespace Shipwright
             _fly = Config.Bind("Ride", "Fly", false,
                 "OFF: the game drives and steers the vehicle normally and the hover is only visual. ON: the mod takes over vertical and horizontal velocity (experimental, it fights the game's steering).");
             Settings.Fly = _fly.Value;
+            VehicleModelPatch.RegisterCustomVehicle();
             _altitude = Config.Bind("Ride", "HoverAltitude", 0.6f,
                 "Flight height above the ground, in metres. The scroll wheel changes it in game (0..6).");
             Settings.Altitude = _altitude.Value;
@@ -102,7 +103,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 5.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 6.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -466,6 +467,42 @@ namespace Shipwright
             catch (Exception e) { ShipwrightPlugin.L.LogError("catalogue dump failed: " + e.Message); }
         }
 
+        internal static int CustomIndex = -1;
+
+        /// <summary>Adds a catalogue entry of our own, so the craft is its own vehicle.</summary>
+        internal static void RegisterCustomVehicle()
+        {
+            try
+            {
+                if (!string.Equals(Settings.Mode, "vehicle", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(Settings.Mode, "hoverboard", StringComparison.OrdinalIgnoreCase)) return;
+
+                var list = MoonPrototypeCatalog.Vehicles;
+                if (list == null || list.Length == 0) { ShipwrightPlugin.L.LogWarning("catalogue unavailable"); return; }
+
+                var src = list[1];
+                var item = MoonPrototypeCatalog.V(
+                    string.IsNullOrWhiteSpace(Settings.VehicleName) ? "Hovercraft" : Settings.VehicleName,
+                    src.work,
+                    Settings.TargetKmh / Mathf.Max(0.01f, Settings.KmhPerUnit),
+                    src.turn,
+                    src.capacity,
+                    1000f);
+                if (item == null) { ShipwrightPlugin.L.LogWarning("catalogue factory returned null"); return; }
+                item.hint = "A two-seat hovercraft that rides above the dust.";
+
+                // The catalogue is a fixed Il2Cpp array, so publish a grown copy.
+                int n = list.Length;
+                var grown = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<MoonPrototypeCatalog.Item>(n + 1);
+                for (int i = 0; i < n; i++) grown[i] = list[i];
+                grown[n] = item;
+                MoonPrototypeCatalog.Vehicles = grown;
+                CustomIndex = n;
+                ShipwrightPlugin.L.LogInfo($"registered custom vehicle index {CustomIndex} '{item.name}' speed={item.speed:F1} capacity={item.capacity}");
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogError("custom vehicle registration failed: " + e.Message); }
+        }
+
         private static void ApplySpeed()
         {
             try
@@ -510,6 +547,21 @@ namespace Shipwright
         // Harmony postfix: keep the game's model object (the vehicle holds references to
         // its children), hide its renderers, and hang our body on it. Destroying the
         // vanilla root made the whole vehicle render as nothing.
+        // The vanilla model factory switches on the kind index; for our entry it has no
+        // case, so we answer it ourselves and skip the original.
+        public static bool Prefix(MoonPrototypeModels __instance, int index, Transform parent, ref GameObject __result)
+        {
+            if (CustomIndex < 0 || index != CustomIndex) return true;
+            if (string.Equals(Settings.Mode, "off", StringComparison.OrdinalIgnoreCase)) return true;
+            try
+            {
+                __result = BuildHoverboard(null, parent);
+                ShipwrightPlugin.L.LogInfo($"built custom hovercraft model for kind {index}");
+                return false;
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogError("custom model build failed: " + e.Message); return true; }
+        }
+
         public static void Postfix(MoonPrototypeModels __instance, int index, Transform parent, ref GameObject __result)
         {
             if (!_resolved) { _resolved = true; ResolveTarget(); }
@@ -881,9 +933,8 @@ namespace Shipwright
             {
                 Part(root.transform, "Skirt", PrimitiveType.Cylinder, new Vector3(0f, -0.10f, z), new Vector3(0.36f, 0.014f, 0.36f), dark);
                 Part(root.transform, "SkirtGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.118f, z), new Vector3(0.28f, 0.005f, 0.28f), cyan);
-                var plume = Part(root.transform, z < 0 ? "PadPlumeA" : "PadPlumeB", PrimitiveType.Cylinder,
-                    new Vector3(0f, -0.25f, z), new Vector3(0.22f, 0.12f, 0.22f), cyan);
-                plume.name = z < 0 ? "PadPlumeA" : "PadPlumeB";
+                // No cylinder plumes: they read as drums. A thin glowing ring only.
+                Part(root.transform, "PadRing", PrimitiveType.Cylinder, new Vector3(0f, -0.128f, z), new Vector3(0.30f, 0.004f, 0.30f), cyan);
             }
 
             // Rear thrusters under the tail.
@@ -892,7 +943,7 @@ namespace Shipwright
                 var x = i == 0 ? -0.17f : 0.17f;
                 var nozzle = Part(root.transform, "Nozzle", PrimitiveType.Cylinder, new Vector3(x, -0.05f, -0.72f), new Vector3(0.10f, 0.07f, 0.10f), metal);
                 nozzle.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-                var ex = Part(root.transform, i == 0 ? "ExhaustA" : "ExhaustB", PrimitiveType.Cylinder, new Vector3(x, -0.05f, -0.80f), new Vector3(0.07f, 0.010f, 0.07f), cyan);
+                var ex = Part(root.transform, i == 0 ? "ExhaustA" : "ExhaustB", PrimitiveType.Cylinder, new Vector3(x, -0.05f, -0.80f), new Vector3(0.07f, 0.004f, 0.07f), cyan);
                 ex.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
             }
 
