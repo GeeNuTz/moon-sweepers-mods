@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "6.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "6.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -92,6 +92,14 @@ namespace Shipwright
             try
             {
                 var harmony = new Harmony(PluginGuid);
+                var offers = AccessTools.Method(typeof(MoonWorld), "get_GarageOffers");
+                if (offers != null)
+                {
+                    harmony.Patch(offers, postfix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.OfferPostfix))));
+                    Log.LogInfo("patched MoonWorld.get_GarageOffers");
+                }
+                else Log.LogWarning("MoonWorld.get_GarageOffers not found");
+
                 var target = AccessTools.Method(typeof(MoonPrototypeModels), "Vehicle", new[] { typeof(int), typeof(Transform) });
                 if (target == null)
                 {
@@ -103,7 +111,7 @@ namespace Shipwright
                 // those made the first build float and stand on end.
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 harmony.Patch(target, postfix: postfix);
-                Log.LogInfo($"Shipwright 6.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 6.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -547,6 +555,38 @@ namespace Shipwright
         // Harmony postfix: keep the game's model object (the vehicle holds references to
         // its children), hide its renderers, and hang our body on it. Destroying the
         // vanilla root made the whole vehicle render as nothing.
+        private static bool _offerAdded;
+
+        /// <summary>Appends our vehicle to the garage's offer list the first time it is read.</summary>
+        public static void OfferPostfix(ref Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<MoonWorld.GarageOffer> __result)
+        {
+            if (CustomIndex < 0 || _offerAdded) return;
+            try
+            {
+                var arr = __result;
+                int n = arr?.Length ?? 0;
+                for (int i = 0; i < n; i++)
+                {
+                    var o = arr[i];
+                    if (o != null && o.vehicle == CustomIndex) { _offerAdded = true; return; }
+                }
+
+                var grown = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<MoonWorld.GarageOffer>(n + 1);
+                for (int i = 0; i < n; i++) grown[i] = arr[i];
+
+                var offer = new MoonWorld.GarageOffer();
+                offer.vehicle = CustomIndex;
+                offer.price = new Il2CppSystem.Decimal(1000);
+                offer.summary = "A two-seat hovercraft that rides above the dust.";
+                grown[n] = offer;
+
+                __result = grown;
+                _offerAdded = true;
+                ShipwrightPlugin.L.LogInfo($"garage offer added for vehicle {CustomIndex} at 1000");
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogWarning("garage offer failed: " + e.Message); }
+        }
+
         // The vanilla model factory switches on the kind index; for our entry it has no
         // case, so we answer it ourselves and skip the original.
         public static bool Prefix(MoonPrototypeModels __instance, int index, Transform parent, ref GameObject __result)
