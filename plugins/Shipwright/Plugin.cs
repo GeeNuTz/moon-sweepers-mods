@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "13.3.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "14.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -169,7 +169,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 13.3.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 14.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -716,6 +716,7 @@ namespace Shipwright
         {
             if (!Settings.Fly || __instance == null) return true;
 
+            if (!IsOurCraft(__instance)) return true;     // never take a vanilla vehicle over
             bool driven = __instance.IsDriven;
             bool aboard = driven || PlayerOnBoard(__instance);
 
@@ -749,7 +750,10 @@ namespace Shipwright
                 {
                     _flying = true;
                     rb.useGravity = false;
-                    rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
+                    rb.constraints = RigidbodyConstraints.None;
+                    rb.angularVelocity = Vector3.zero;
+                    // whatever it hit, start level: yaw kept, pitch/roll dropped
+                    rb.rotation = Quaternion.Euler(0f, rb.rotation.eulerAngles.y, 0f);
                     ShipwrightPlugin.L.LogInfo($"flight engaged: mass={rb.mass:F0} drag={rb.linearDamping:F2}");
                 }
 
@@ -759,9 +763,8 @@ namespace Shipwright
                 bool down = Keys2.Held("ctrl");
 
                 // A/D steer the craft, W/S drive it forward along its own nose.
-                float yaw = move.x * 95f * dt;
-                if (Mathf.Abs(yaw) > 0.0001f)
-                    rb.MoveRotation(rb.rotation * Quaternion.Euler(0f, yaw, 0f));
+                float yaw = rb.rotation.eulerAngles.y + move.x * 95f * dt;
+                rb.rotation = Quaternion.Euler(0f, yaw, 0f);     // self-levelling
 
                 float speed = move.y * (Settings.TargetKmh / 3.6f);
 
@@ -784,12 +787,13 @@ namespace Shipwright
                 else if (float.IsPositiveInfinity(dist)) vy = 0f;
                 else vy = Mathf.Clamp((Settings.Altitude - dist) * 1.5f, -2.5f, 2.5f);
 
-                // touch down and hand the craft back to the game
-                if (down && !float.IsPositiveInfinity(dist) && dist <= 1.0f)
+                // land only when Ctrl is held into the ground and the craft has stopped
+                if (down && !float.IsPositiveInfinity(dist) && dist <= 0.9f && rb.linearVelocity.magnitude < 3f)
                 {
                     _flying = false;
                     rb.useGravity = true;
                     rb.constraints = RigidbodyConstraints.None;
+                    rb.angularVelocity = Vector3.zero;
                     ShipwrightPlugin.L.LogInfo("flight released: landed");
                     return true;
                 }
