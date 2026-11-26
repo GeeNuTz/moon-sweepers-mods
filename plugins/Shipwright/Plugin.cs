@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "18.3.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -179,7 +179,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 18.3.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 19.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -1447,6 +1447,9 @@ namespace Shipwright
         // ---------------------------------------------------------------- models
         private static GameObject BuildHoverboard(MoonPrototypeModels m, Transform parent)
         {
+            var fromMesh = BuildFromMesh(parent);
+            if (fromMesh != null) return fromMesh;
+
             var root = new GameObject("Hovercraft");
             root.transform.SetParent(parent, false);
 
@@ -1524,6 +1527,47 @@ namespace Shipwright
             return root;
         }
 
+        private static GameObject BuildFromMesh(Transform parent)
+        {
+            try
+            {
+                var path = AssetPath("hovercraft.obj");
+                var parts = ObjMesh.Load(path);
+                if (parts.Count == 0) { ShipwrightPlugin.L.LogWarning("no mesh at " + path); return null; }
+
+                var colors = new Dictionary<string, Color>
+                {
+                    { "dark", new Color(0.10f, 0.10f, 0.12f) },
+                    { "shell", new Color(0.86f, 0.87f, 0.90f) },
+                    { "metal", new Color(0.72f, 0.74f, 0.78f) },
+                    { "cyan", new Color(0.10f, 0.85f, 1.00f) },
+                    { "orange", new Color(1.00f, 0.55f, 0.10f) },
+                    { "glass", new Color(0.55f, 0.85f, 0.95f) },
+                };
+
+                var root = new GameObject("Hovercraft");
+                root.transform.SetParent(parent, false);
+                foreach (var part in parts)
+                {
+                    var go = new GameObject(part.Name);
+                    go.transform.SetParent(root.transform, false);
+                    go.AddComponent(Il2CppType.Of<MeshFilter>());
+                    var mf = go.GetComponent(Il2CppType.Of<MeshFilter>()).TryCast<MeshFilter>();
+                    if (mf != null) mf.sharedMesh = part.Mesh;
+                    go.AddComponent(Il2CppType.Of<MeshRenderer>());
+                    var mr = go.GetComponent(Il2CppType.Of<MeshRenderer>()).TryCast<MeshRenderer>();
+                    if (mr != null)
+                    {
+                        var key = colors.ContainsKey(part.Name) ? part.Name : "dark";
+                        mr.material = GameMat(key, colors[key]);
+                    }
+                }
+                ShipwrightPlugin.L.LogInfo($"mesh body: {parts.Count} material groups");
+                return root;
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogError("mesh body failed: " + e.Message); return null; }
+        }
+
         private static GameObject BuildBike(MoonPrototypeModels m, Transform parent)
         {
             var root = new GameObject("MoonBike");
@@ -1556,6 +1600,115 @@ namespace Shipwright
 
 namespace Shipwright
 {
+
+    /// <summary>
+    /// Minimal OBJ loader: the body ships as hovercraft.obj (Blender axes, one group per
+    /// material). Primitives were never going to look like a vehicle, and this is a real mesh
+    /// with per-material submeshes, no framework and no injected types.
+    /// </summary>
+    internal static class ObjMesh
+    {
+        internal sealed class Part
+        {
+            public string Name;
+            public Mesh Mesh;
+            public Vector3 Center;
+        }
+
+        internal static List<Part> Load(string path)
+        {
+            var result = new List<Part>();
+            if (!System.IO.File.Exists(path)) return result;
+
+            var verts = new List<Vector3>();
+            var faces = new Dictionary<string, List<int[]>>();
+            var normals = new List<Vector3>();
+            string group = "default";
+
+            foreach (var raw in System.IO.File.ReadAllLines(path))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line[0] == '#') continue;
+                var t = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (t.Length == 0) continue;
+
+                switch (t[0])
+                {
+                    case "v":
+                        // Blender: X right, Y forward, Z up -> Unity: X right, Y up, Z forward
+                        verts.Add(new Vector3(
+                            float.Parse(t[1], System.Globalization.CultureInfo.InvariantCulture),
+                            float.Parse(t[3], System.Globalization.CultureInfo.InvariantCulture),
+                            float.Parse(t[2], System.Globalization.CultureInfo.InvariantCulture)));
+                        break;
+                    case "vn":
+                        normals.Add(new Vector3(
+                            float.Parse(t[1], System.Globalization.CultureInfo.InvariantCulture),
+                            float.Parse(t[3], System.Globalization.CultureInfo.InvariantCulture),
+                            float.Parse(t[2], System.Globalization.CultureInfo.InvariantCulture)));
+                        break;
+                    case "g":
+                    case "o":
+                        group = t.Length > 1 ? t[1] : group;
+                        break;
+                    case "usemtl":
+                        if (t.Length > 1) group = t[1];
+                        break;
+                    case "f":
+                        if (!faces.TryGetValue(group, out var list)) faces[group] = list = new List<int[]>();
+                        var idx = new int[t.Length - 1];
+                        for (int i = 1; i < t.Length; i++)
+                        {
+                            var part = t[i].Split('/');
+                            int vi = int.Parse(part[0]) - 1;
+                            idx[i - 1] = vi;
+                        }
+                        list.Add(idx);
+                        break;
+                }
+            }
+
+            foreach (var kv in faces)
+            {
+                var used = new Dictionary<int, int>();
+                var pos = new List<Vector3>();
+                var tris = new List<int>();
+                foreach (var f in kv.Value)
+                {
+                    for (int i = 1; i + 1 < f.Length; i++)
+                    {
+                        foreach (var src in new[] { f[0], f[i], f[i + 1] })
+                        {
+                            if (!used.TryGetValue(src, out int at))
+                            {
+                                at = pos.Count;
+                                used[src] = at;
+                                pos.Add(verts[src]);
+                            }
+                            tris.Add(at);
+                        }
+                    }
+                }
+                if (pos.Count == 0) continue;
+
+                var mesh = new Mesh();
+                var vArr = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(pos.Count);
+                for (int i = 0; i < pos.Count; i++) vArr[i] = pos[i];
+                var tArr = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<int>(tris.Count);
+                for (int i = 0; i < tris.Count; i++) tArr[i] = tris[i];
+                mesh.SetVertices(vArr);
+                mesh.SetTriangles(tArr, 0);
+                mesh.RecalculateNormals();
+                mesh.RecalculateBounds();
+
+                var bounds = mesh.bounds;
+                var part = new Part { Name = kv.Key, Mesh = mesh, Center = bounds.center };
+                result.Add(part);
+            }
+            return result;
+        }
+    }
+
     internal static class Keys2
     {
         internal static bool Held(string key)
