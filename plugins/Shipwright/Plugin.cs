@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "13.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "13.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -169,7 +169,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 13.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 13.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -382,7 +382,7 @@ namespace Shipwright
             catch { }
             if (float.IsPositiveInfinity(dist)) return;
 
-            float target = Mathf.Clamp(Settings.Altitude, 0.4f, 30f);
+            float target = Mathf.Clamp(Settings.Altitude, 0.45f, 30f);
             if (Time.time >= _nextAltLog)
             {
                 _nextAltLog = Time.time + 1f;
@@ -735,6 +735,20 @@ namespace Shipwright
 
                 float speed = move.y * (Settings.TargetKmh / 3.6f);
 
+                // Space climbs, Ctrl descends, both continuous: the wheel sets a height,
+                // these fly it. Reaching the ground with Ctrl lands and gives the game back.
+                if (up) Settings.Altitude = Mathf.Min(30f, Settings.Altitude + 4f * dt);
+                if (down) Settings.Altitude = Mathf.Max(0f, Settings.Altitude - 4f * dt);
+
+                if (Settings.Altitude <= 0.45f)
+                {
+                    _flying = false;
+                    rb.useGravity = true;
+                    rb.constraints = RigidbodyConstraints.None;
+                    ShipwrightPlugin.L.LogInfo("flight released: landing");
+                    return true;                      // the game's own physics takes over
+                }
+
                 // Altitude hold, measured from the hull down to whatever is below it.
                 float target = Mathf.Clamp(Settings.Altitude, 0.4f, 60f);
                 float dist = float.PositiveInfinity;
@@ -746,14 +760,9 @@ namespace Shipwright
                     if (col.transform.IsChildOf(rb.transform)) continue;
                     if (h.distance < dist) dist = h.distance;
                 }
-                float vy;
-                if (float.IsPositiveInfinity(dist)) vy = up ? 6f : (down ? -6f : 0f);
-                else
-                {
-                    vy = Mathf.Clamp((target - dist) * 2.5f, -6f, 6f);
-                    if (up) vy = 5f;
-                    if (down) vy = -5f;
-                }
+                float vy = float.IsPositiveInfinity(dist)
+                    ? (up ? 6f : (down ? -6f : 0f))
+                    : Mathf.Clamp((target - dist) * 2.5f, -8f, 8f);
 
                 rb.linearVelocity = rb.transform.forward * speed + Vector3.up * vy;
 
