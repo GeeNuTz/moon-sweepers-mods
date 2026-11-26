@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "16.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "17.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -101,6 +101,7 @@ namespace Shipwright
             _slot = Config.Bind("Ride", "NewVehicleIndex", 2,
                 "Catalogue vehicle to take over in 'slot' mode: 0 Push sweeper, 1 Ride-on, 2 Compact rover, 3 Long-range scout, 4 Crew transport.");
             Settings.Slot = _slot.Value;
+            VehicleModelPatch.LogActions();
             VehicleModelPatch.SetupNewVehicle();
             VehicleModelPatch.ReapplyToWorld();
             _altitude = Config.Bind("Ride", "HoverAltitude", 0.6f,
@@ -178,7 +179,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 16.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 17.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -249,6 +250,32 @@ namespace Shipwright
         private float _scrollAcc;
 
         /// <summary>Re-read the config so edits made in game (LunarLink, Mod Manager) apply.</summary>
+        private static bool _actionsLogged;
+
+        internal static void LogActions()
+        {
+            if (_actionsLogged) return;
+            _actionsLogged = true;
+            try
+            {
+                var asset = UnityEngine.InputSystem.InputSystem.actions;
+                if (asset == null) { ShipwrightPlugin.L.LogWarning("no input actions asset"); return; }
+                int maps = 0, acts = 0;
+                foreach (var map in asset.actionMaps)
+                {
+                    if (map == null || maps++ >= 12) break;
+                    var names = new List<string>();
+                    foreach (var a in map.actions)
+                    {
+                        if (a == null || acts++ >= 80) break;
+                        names.Add(a.name);
+                    }
+                    ShipwrightPlugin.L.LogInfo($"input map '{map.name}': {string.Join(", ", names)}");
+                }
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogWarning("action listing failed: " + e.Message); }
+        }
+
         private static void RefreshSettings()
         {
             if (Time.time < _nextRefresh) return;
@@ -925,9 +952,6 @@ namespace Shipwright
                 }
 
                 rb.linearVelocity = rb.transform.forward * speed + Vector3.up * vy;
-
-                if (!up && !down && !float.IsPositiveInfinity(dist) && Mathf.Abs(dist - Settings.Altitude) > 0.05f)
-                    Settings.Altitude = Mathf.Lerp(Settings.Altitude, dist, 0.05f);
 
                 if (Time.time >= _nextFlightLog)
                 {
