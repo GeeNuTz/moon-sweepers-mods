@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "15.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "15.2.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -177,7 +177,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 15.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 15.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -745,6 +745,21 @@ namespace Shipwright
             if (!Settings.Fly || __instance == null) return true;
 
             if (!IsOurCraft(__instance)) return true;     // never take a vanilla vehicle over
+
+            if (!_flying)
+            {
+                try
+                {
+                    var rbu = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                    if (rbu != null && !rbu.isKinematic && Vector3.Dot(rbu.rotation * Vector3.up, Vector3.up) < 0.93f)
+                    {
+                        rbu.rotation = Quaternion.Euler(0f, rbu.rotation.eulerAngles.y, 0f);
+                        rbu.angularVelocity = Vector3.zero;
+                        ShipwrightPlugin.L.LogInfo("righted the parked craft");
+                    }
+                }
+                catch { }
+            }
             bool driven = __instance.IsDriven;
             bool near = driven || PlayerOnBoard(__instance);
             bool aboard = _flying ? (_awaySince < 0f || Time.time - _awaySince < 2f) : near;
