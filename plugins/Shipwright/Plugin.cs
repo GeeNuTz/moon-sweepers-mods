@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "18.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "18.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -179,7 +179,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 18.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 18.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -848,7 +848,7 @@ namespace Shipwright
             try
             {
                 var rbu = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
-                if (rbu != null && !rbu.isKinematic && Vector3.Dot(rbu.rotation * Vector3.up, Vector3.up) < 0.93f)
+                if (rbu != null && !rbu.isKinematic && Vector3.Dot(rbu.rotation * Vector3.up, Vector3.up) < 0.5f)
                 {
                     rbu.rotation = Quaternion.Euler(0f, rbu.rotation.eulerAngles.y, 0f);
                     rbu.angularVelocity = Vector3.zero;
@@ -865,6 +865,18 @@ namespace Shipwright
 
             if (!aboard)
             {
+                try
+                {
+                    var rbp = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                    if (rbp != null && rbp.constraints != (RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ))
+                    {
+                        rbp.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
+                        rbp.rotation = Quaternion.Euler(0f, rbp.rotation.eulerAngles.y, 0f);
+                        rbp.angularVelocity = Vector3.zero;
+                        ShipwrightPlugin.L.LogInfo("parked: rotation locked upright");
+                    }
+                }
+                catch { }
                 if (Time.time >= _nextFlightLog)
                 {
                     _nextFlightLog = Time.time + 5f;
