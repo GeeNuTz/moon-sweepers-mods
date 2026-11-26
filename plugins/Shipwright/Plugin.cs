@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "7.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "8.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -119,6 +119,14 @@ namespace Shipwright
                 }
                 else Log.LogWarning("MoonGarageMenu.Render not found");
 
+                var fixedUpdate = AccessTools.Method(typeof(MoonPrototypeVehicle), "FixedUpdate");
+                if (fixedUpdate != null)
+                {
+                    harmony.Patch(fixedUpdate, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.FixedUpdatePrefix))));
+                    Log.LogInfo("patched MoonPrototypeVehicle.FixedUpdate (flight takes over when Fly is on)");
+                }
+                else Log.LogWarning("MoonPrototypeVehicle.FixedUpdate not found");
+
                 var row = AccessTools.Method(typeof(MoonGarageMenu), "Row");
                 if (row != null)
                 {
@@ -139,7 +147,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 7.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 8.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -298,6 +306,7 @@ namespace Shipwright
             }
             if (_rb == null) return;
             if (!Settings.Fly) return;      // default: the game owns the drive
+            if (VehicleModelPatch.IsFlying) return;   // the FixedUpdate prefix is flying it
 
             // Parked craft must stay parked: no thrust and no altitude hold unless a
             // driver is in it, otherwise it copies the player's movement from afar.
@@ -583,6 +592,95 @@ namespace Shipwright
         // its children), hide its renderers, and hang our body on it. Destroying the
         // vanilla root made the whole vehicle render as nothing.
         private static bool _offerAdded;
+        private static bool _flying;
+        internal static bool IsFlying => _flying;
+        private static float _nextFlightLog;
+
+        /// <summary>
+        /// Takes over MoonPrototypeVehicle.FixedUpdate for our craft instead of adding
+        /// velocity on top of the game's physics: that fight is what broke steering and
+        /// pushed the hull into terrain. Returns false to skip the original.
+        /// </summary>
+        public static bool FixedUpdatePrefix(MoonPrototypeVehicle __instance)
+        {
+            if (!Settings.Fly || __instance == null || !__instance.IsDriven) return true;
+            if (CustomIndex >= 0 && !IsOurCraft(__instance)) return true;
+
+            try
+            {
+                var rb = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                if (rb == null) return true;
+
+                if (!_flying)
+                {
+                    _flying = true;
+                    rb.useGravity = false;
+                    rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
+                    ShipwrightPlugin.L.LogInfo($"flight engaged: mass={rb.mass:F0} drag={rb.linearDamping:F2}");
+                }
+
+                float dt = Time.fixedDeltaTime;
+                var move = Keys2.ReadMove();
+                bool up = Keys2.Held("space");
+                bool down = Keys2.Held("leftCtrl");
+
+                // A/D steer the craft, W/S drive it forward along its own nose.
+                float yaw = move.x * 95f * dt;
+                if (Mathf.Abs(yaw) > 0.0001f)
+                    rb.MoveRotation(rb.rotation * Quaternion.Euler(0f, yaw, 0f));
+
+                float speed = move.y * (Settings.TargetKmh / 3.6f);
+
+                // Altitude hold, measured from the hull down to whatever is below it.
+                float target = Mathf.Clamp(Settings.Altitude, 0.4f, 60f);
+                float dist = float.PositiveInfinity;
+                var hits = Physics.RaycastAll(rb.position + Vector3.up * 0.3f, Vector3.down, 200f);
+                foreach (var h in hits)
+                {
+                    var col = h.collider;
+                    if (col == null || col.transform == null) continue;
+                    if (col.transform.IsChildOf(rb.transform)) continue;
+                    if (h.distance < dist) dist = h.distance;
+                }
+                float vy;
+                if (float.IsPositiveInfinity(dist)) vy = up ? 6f : (down ? -6f : 0f);
+                else
+                {
+                    vy = Mathf.Clamp((target - dist) * 2.5f, -6f, 6f);
+                    if (up) vy = 5f;
+                    if (down) vy = -5f;
+                }
+
+                rb.linearVelocity = rb.transform.forward * speed + Vector3.up * vy;
+
+                if (Time.time >= _nextFlightLog)
+                {
+                    _nextFlightLog = Time.time + 2f;
+                    ShipwrightPlugin.L.LogInfo($"flight: alt={(float.IsPositiveInfinity(dist) ? -1 : dist):F2} target={target:F2} speed={speed:F1} m/s");
+                }
+                return false;   // the game's own vehicle physics does not run
+            }
+            catch (Exception e)
+            {
+                ShipwrightPlugin.L.LogError("flight failed: " + e.Message);
+                return true;
+            }
+        }
+
+        private static bool IsOurCraft(MoonPrototypeVehicle v)
+        {
+            try
+            {
+                var models = v.GetComponentsInChildren(Il2CppType.Of<Transform>(), true);
+                foreach (var m in models)
+                {
+                    var t = m.TryCast<Transform>();
+                    if (t != null && t.name == "Hovercraft") return true;
+                }
+            }
+            catch { }
+            return false;
+        }
 
         private static Sprite _portrait;
 
@@ -1178,6 +1276,22 @@ namespace Shipwright
 {
     internal static class Keys2
     {
+        internal static bool Held(string key)
+        {
+            try
+            {
+                var kb = UnityEngine.InputSystem.Keyboard.current;
+                if (kb == null) return false;
+                switch (key)
+                {
+                    case "space": return kb.spaceKey.isPressed;
+                    case "leftCtrl": return kb.leftCtrlKey.isPressed;
+                    default: return false;
+                }
+            }
+            catch { return false; }
+        }
+
         internal static UnityEngine.Vector2 ReadMove()
         {
             try
