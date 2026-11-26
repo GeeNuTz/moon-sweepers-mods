@@ -141,7 +141,60 @@ For metadata exploration without a decompiler, any `System.Reflection.MetadataLo
 works: this repo carries one at `tools/peek` (`peek <dll> types <regex>` / `members <Type>`), which
 needs `PEEK_EXTRA=<game>/BepInEx/core:<game>/BepInEx/interop` to resolve interop references.
 
-## 6. Sources
+
+## 6. What exists online (checked 2026-11-26)
+
+### Nexus Mods — the `moonsweepers` game section
+| Mod | Page | Role |
+|---|---|---|
+| MoonSweepers BepInEx Patcher (ModEngine) 1.0.2 | [mods/9](https://www.nexusmods.com/moonsweepers/mods/9) | makes BepInEx 6 able to load this game at all — install first |
+| Moon Framework 0.7.8 | [mods/41](https://www.nexusmods.com/moonsweepers/mods/41) | buildings, cargo, machines, models, saves, co-op library |
+| Mod Manager 1.1.0 | [mods/42](https://www.nexusmods.com/moonsweepers/mods/42) | MODS button on the main menu; toggle/settings, applied next start |
+| LunarLink 1.4.0 | [mods/158](https://www.nexusmods.com/moonsweepers/mods/158) | hot reload, HTTP API, MCP, in-game updates |
+| Moon Sweepers Expansion 0.5.3 | [mods/170](https://www.nexusmods.com/moonsweepers/mods/170) | 11 feature modules, 3 custom vehicles, `.glb` models, compat layer |
+| Moon Skimmer — Flying Vacuum Craft | [mods/114](https://www.nexusmods.com/moonsweepers/mods/114) | a flying vehicle mod (clashes with MSE's heavy hauler vehicle slot) |
+| Lunar Roadster | [mods/64](https://www.nexusmods.com/moonsweepers/mods/64) | another vehicle mod, useful as a reference for garage art |
+
+Also on the same section: Landmark Radar, Team Upgrades, Team Vehicles, Sleep, Logistics Fix,
+Full Refunds, More Money save editor. The scene is small (single digits of files per week).
+
+### The one public source tree worth reading: LunarLink
+[github.com/swheettaos/lunarlink](https://github.com/swheettaos/lunarlink) — **GPL-3.0**, ~1.8 MB:
+`src/LunarLink{,.Api,.Framework,.Perf,.Update,.Window,.Wrap}`, `samples/HelloHot`, `samples/WorldHot`,
+`wiki/`, `docs/`, `tools/`, plus `Directory.Build.props` that lists every assembly a plugin needs.
+Docs: [home](https://swheettaos.github.io/lunarlink/),
+[hot-plugin contract](https://swheettaos.github.io/lunarlink/HOT_PLUGINS.html),
+[API reference](https://swheettaos.github.io/lunarlink/api.html),
+[wiki](https://github.com/swheettaos/lunarlink/wiki).
+A shallow clone of it is kept locally at `ref/lunarlink-src` (not committed).
+
+The hot-plugin sample, in full, is the best template for a new plugin: `Main.Start/Stop/Update`,
+`HandleHttp`/`HttpHelp`, `UpdateFeed`, and a `HotHost : BasePlugin` that runs the same DLL as a
+normal plugin. Its `Directory.Build.props` is the exact reference list to copy — BepInEx core,
+Il2CppInterop, `Il2Cppmscorlib`, `Assembly-CSharp`, `Unity.TextMeshPro`, `UnityEngine.UI`,
+`Unity.InputSystem`, and the physics/audio modules.
+
+There is also a **non-BepInEx route**: the Moon Sweepers **Mod Loader**, a one-click installer that
+loads every DLL from the game's `Mods` folder. Several mods (Team Upgrades, Team Vehicles, Sleep,
+Logistics Fix, Full Refunds) target it instead of BepInEx. It does not help with Harmony-style
+plugins, and Steam updates silently switch it off.
+
+### Third-party guides (fan sites, use for orientation only)
+- [togame.io — Moon Sweepers mods](https://togame.io/b/moon-sweepers-mods/): explains why stock
+  BepInEx fails (Unity 6000.6 / **IL2CPP metadata 108** vs Cpp2IL's 106) and the two modding routes.
+- [beatcopgame — best mods](https://beatcopgame.com/best-moon-sweepers-mods/),
+  [rosenberryrooms — best mods](https://www.rosenberryrooms.com/best-moon-sweepers-mods/):
+  curated lists, no technical detail.
+- [xmodhub (Chinese)](https://www.xmodhub.cn/game-mods/moon-sweepers-mods/moonsweepers-bepinex-patcher/):
+  patcher walkthrough.
+- [Discord](https://discord.do/moon-sweepers/) for the game's community.
+
+Looking for other source trees: a GitHub search for `moon-sweepers` returns ~570 repositories,
+almost all **SEO fan pages** (JavaScript/HTML guide sites), not code — verified by language and
+file layout on `moon-sweepers-co-op`, `moon-sweepers-enhancement-suite` and
+`moon-sweepers-conveyor-capsule-troubleshooting`. Treat those as untrusted text, not as examples.
+
+## 7. Sources
 
 - Moon Sweepers Expansion 0.5.3 manual (`MoonSweepersExpansion-README.txt`) and `assets/CREDITS.md`.
 - Moon Framework 0.7.8 `MoonFramework.xml` (147 members) and `INSTALL.txt`.
@@ -149,4 +202,5 @@ needs `PEEK_EXTRA=<game>/BepInEx/core:<game>/BepInEx/interop` to resolve interop
   [writing a hot plugin](https://swheettaos.github.io/lunarlink/HOT_PLUGINS.html),
   [API reference](https://swheettaos.github.io/lunarlink/api.html),
   [wiki](https://github.com/swheettaos/lunarlink/wiki).
+- Fan/guide sites above, read for orientation only.
 - `Assembly-CSharp.dll` metadata (SHA-256 `2f499511f2a206ba842ab897bb4fc18ff2882e15a1a870977e9da9248cc67604`).
