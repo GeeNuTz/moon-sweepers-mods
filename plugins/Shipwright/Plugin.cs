@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "9.1.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "9.2.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -87,7 +87,7 @@ namespace Shipwright
             _fly = Config.Bind("Ride", "Fly", false,
                 "OFF: the game drives and steers the vehicle normally and the hover is only visual. ON: the mod takes over vertical and horizontal velocity (experimental, it fights the game's steering).");
             Settings.Fly = _fly.Value;
-            _slot = Config.Bind("Ride", "TargetVehicle", 3,
+            _slot = Config.Bind("Ride", "TargetVehicle", 1,
                 "Catalogue vehicle to take over in 'slot' mode: 0 Push sweeper, 1 Ride-on, 2 Compact rover, 3 Long-range scout, 4 Crew transport.");
             Settings.Slot = _slot.Value;
             VehicleModelPatch.SetupOwningSlot();
@@ -151,7 +151,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 9.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 9.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -174,7 +174,7 @@ namespace Shipwright
         public static float Footprint = 1.0f;
         public static bool UseObj = false;
         public static bool Fly = true;
-        public static int Slot = 3;
+        public static int Slot = 1;
         public static float Altitude = 0.6f;
     }
 
@@ -814,7 +814,8 @@ namespace Shipwright
         /// </summary>
         public static void RowPrefix(Il2CppSystem.Collections.Generic.List<MoonWorld.GarageOffer> __1)
         {
-            int sell = Settings.Mode == "new" ? CustomIndex : OwnedIndex;
+            if (Settings.Mode != "new") return;          // slot mode sells an offer the shop already has
+            int sell = CustomIndex;
             if (sell < 0 || __1 == null) return;
             try
             {
