@@ -23,12 +23,16 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "14.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "14.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
 
         internal static ManualLogSource L;
+        internal static ConfigEntry<bool> FlyEntry;
+        internal static ConfigEntry<float> AltEntry;
+        internal static ConfigEntry<float> TargetEntry;
+        internal static ConfigEntry<bool> CleanEntry;
         private static ConfigEntry<string> _mode;
         private static ConfigEntry<string> _match;
         private static ConfigEntry<float> _lift;
@@ -72,12 +76,14 @@ namespace Shipwright
             Settings.Bob = _bob.Value;
             Settings.SpeedMultiplier = _speed.Value;
             Settings.NoClean = _noClean.Value;
+            CleanEntry = _noClean;
             _name = Config.Bind("Ride", "VehicleName", "Hovercraft", "Catalogue name shown in the garage and on pad.");
             _targetKmh = Config.Bind("Ride", "TargetKmh", 100f, "Cruise speed in km/h (boost is the game's own Shift boost).");
             _kmhPerUnit = Config.Bind("Ride", "KmhPerCatalogueUnit", 1.48f,
                 "km/h per catalogue speed unit. Measured: 85.4 units read 122 km/h in game, so 1.43.");
             Settings.VehicleName = _name.Value;
             Settings.TargetKmh = _targetKmh.Value;
+            TargetEntry = _targetKmh;
             Settings.KmhPerUnit = _kmhPerUnit.Value;
             _footprint = Config.Bind("Ride", "SizeScale", 1.0f,
                 "Body size multiplier on top of the rider-relative size (1.0 = 1.55 m long deck for a 1.3 m rider).");
@@ -88,6 +94,7 @@ namespace Shipwright
             _fly = Config.Bind("Ride", "Fly", false,
                 "OFF: the game drives and steers the vehicle normally and the hover is only visual. ON: the mod takes over vertical and horizontal velocity (experimental, it fights the game's steering).");
             Settings.Fly = _fly.Value;
+            FlyEntry = _fly;
             _base = Config.Bind("Ride", "BaseVehicle", 1,
                 "Catalogue vehicle whose stats, prefab and collider size the new one copies (1 = Ride-on sweeper).");
             Settings.BaseVehicle = _base.Value;
@@ -98,6 +105,7 @@ namespace Shipwright
             _altitude = Config.Bind("Ride", "HoverAltitude", 0.6f,
                 "Flight height above the ground, in metres. The scroll wheel changes it in game (0..6).");
             Settings.Altitude = _altitude.Value;
+            AltEntry = _altitude;
             Settings.Lift = Settings.Altitude;
 
             // Log the catalogue up front so the config can name a vehicle we actually have.
@@ -169,7 +177,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 14.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 14.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -236,7 +244,25 @@ namespace Shipwright
         private float _nextAltLog;
 
         private float _phase;
+        private float _refreshAt;
         private float _scrollAcc;
+
+        /// <summary>Re-read the config so edits made in game (LunarLink, Mod Manager) apply.</summary>
+        private static void RefreshSettings()
+        {
+            if (Time.time < _nextRefresh) return;
+            _nextRefresh = Time.time + 1f;
+            try
+            {
+                if (ShipwrightPlugin.FlyEntry != null) Settings.Fly = ShipwrightPlugin.FlyEntry.Value;
+                if (ShipwrightPlugin.AltEntry != null) { Settings.Altitude = ShipwrightPlugin.AltEntry.Value; }
+                if (ShipwrightPlugin.TargetEntry != null) Settings.TargetKmh = ShipwrightPlugin.TargetEntry.Value;
+                if (ShipwrightPlugin.CleanEntry != null) Settings.NoClean = ShipwrightPlugin.CleanEntry.Value;
+            }
+            catch { }
+        }
+
+        private static float _nextRefresh;
         private bool _mouseLogged;
         private Vector3 _exhaustBase = Vector3.one;
         private bool _captured;
@@ -342,7 +368,6 @@ namespace Shipwright
             {
                 try
                 {
-                    if (proto.Cleaning)
                     {
                         proto.Cleaning = false;
                         if (!_cleaningLogged) { _cleaningLogged = true; ShipwrightPlugin.L.LogInfo("cleaning switched off via MoonPrototypeVehicle.Cleaning"); }
@@ -424,6 +449,8 @@ namespace Shipwright
             VehicleModelPatch.TryPendingAttach();
             AlignToRider();
             _phase += Time.deltaTime * 2.1f;
+
+            RefreshSettings();
 
             // Hover height on the scroll wheel.
             try
@@ -782,13 +809,13 @@ namespace Shipwright
                     if (h.distance < dist) dist = h.distance;
                 }
                 float vy;
-                if (up && !down) vy = 6f;                     // climb
-                else if (down && !up) vy = -6f;               // descend
+                if (up && !down) vy = -6f;                    // Space: down (as the game reads it)
+                else if (down && !up) vy = 6f;                // Ctrl: up
                 else if (float.IsPositiveInfinity(dist)) vy = 0f;
                 else vy = Mathf.Clamp((Settings.Altitude - dist) * 1.5f, -2.5f, 2.5f);
 
                 // land only when Ctrl is held into the ground and the craft has stopped
-                if (down && !float.IsPositiveInfinity(dist) && dist <= 0.9f && rb.linearVelocity.magnitude < 3f)
+                if (up && !float.IsPositiveInfinity(dist) && dist <= 0.9f && rb.linearVelocity.magnitude < 3f)
                 {
                     _flying = false;
                     rb.useGravity = true;
