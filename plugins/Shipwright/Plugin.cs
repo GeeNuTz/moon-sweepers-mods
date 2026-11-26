@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "16.0.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "16.1.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -178,7 +178,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 16.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 16.1.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -314,6 +314,25 @@ namespace Shipwright
         private bool _aligned;
         private float _nextAlign;
 
+        /// <summary>
+        /// Straightens the vehicle whenever it is not flying: the borrowed chassis tips over on
+        /// spawns and landings, and a hovercraft has no wheels to recover by itself.
+        /// </summary>
+        private void KeepUpright()
+        {
+            try
+            {
+                if (VehicleModelPatch.IsFlying) return;
+                var rb = GetComponentInParent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                if (rb == null || rb.isKinematic) return;
+                if (Vector3.Dot(rb.rotation * Vector3.up, Vector3.up) > 0.93f) return;
+                rb.rotation = Quaternion.Euler(0f, rb.rotation.eulerAngles.y, 0f);
+                rb.angularVelocity = Vector3.zero;
+                ShipwrightPlugin.L.LogInfo("uprighted the craft");
+            }
+            catch { }
+        }
+
         /// <summary>Slides the body so the seat sits under the rider, measured in world space.</summary>
         private void AlignToRider()
         {
@@ -447,6 +466,7 @@ namespace Shipwright
 
         private void Update()
         {
+            KeepUpright();
             VehicleModelPatch.TryPendingAttach();
             AlignToRider();
             _phase += Time.deltaTime * 2.1f;
