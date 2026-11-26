@@ -23,7 +23,7 @@ using UnityEngine;
 
 namespace Shipwright
 {
-    [BepInPlugin(PluginGuid, "Shipwright", "15.2.0")]
+    [BepInPlugin(PluginGuid, "Shipwright", "16.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -102,6 +102,7 @@ namespace Shipwright
                 "Catalogue vehicle to take over in 'slot' mode: 0 Push sweeper, 1 Ride-on, 2 Compact rover, 3 Long-range scout, 4 Crew transport.");
             Settings.Slot = _slot.Value;
             VehicleModelPatch.SetupNewVehicle();
+            VehicleModelPatch.ReapplyToWorld();
             _altitude = Config.Bind("Ride", "HoverAltitude", 0.6f,
                 "Flight height above the ground, in metres. The scroll wheel changes it in game (0..6).");
             Settings.Altitude = _altitude.Value;
@@ -177,7 +178,7 @@ namespace Shipwright
                 var postfix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Postfix)));
                 var prefix = new HarmonyMethod(typeof(VehicleModelPatch).GetMethod(nameof(VehicleModelPatch.Prefix)));
                 harmony.Patch(target, prefix: prefix, postfix: postfix);
-                Log.LogInfo($"Shipwright 15.2.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
+                Log.LogInfo($"Shipwright 16.0.0 patched {target.DeclaringType?.Name}.{target.Name} — mode='{Settings.Mode}', match='{Settings.Match}'");
             }
             catch (Exception e)
             {
@@ -648,6 +649,41 @@ namespace Shipwright
                 }
             }
             catch (Exception e) { ShipwrightPlugin.L.LogWarning("card art failed: " + e.Message); }
+        }
+
+        /// <summary>
+        /// After a hot reload the world still holds the previous copy's body, attached to a
+        /// type that no longer exists. Find every vehicle of our kind and rebuild the body
+        /// for the new copy, otherwise the craft has no model and never counts as ours.
+        /// </summary>
+        internal static void ReapplyToWorld()
+        {
+            try
+            {
+                if (Settings.Mode != "new" || OwnedIndex < 0) return;
+                var all = UnityEngine.Object.FindObjectsOfType(Il2CppType.Of<MoonPrototypeVehicle>());
+                if (all == null) return;
+                int rebuilt = 0;
+                foreach (var o in all)
+                {
+                    var v = o.TryCast<MoonPrototypeVehicle>();
+                    if (v == null || v.Index != OwnedIndex) continue;
+
+                    var host = v.transform;
+                    // drop the stale body from the previous copy
+                    for (int i = host.childCount - 1; i >= 0; i--)
+                    {
+                        var c = host.GetChild(i);
+                        if (c != null && c.name == "Hovercraft") UnityEngine.Object.Destroy(c.gameObject);
+                    }
+
+                    GameObject none = null;
+                    Postfix(null, OwnedIndex, host, ref none);
+                    rebuilt++;
+                }
+                if (rebuilt > 0) ShipwrightPlugin.L.LogInfo($"rebuilt the craft on {rebuilt} vehicle(s) after reload");
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogWarning("reapply failed: " + e.Message); }
         }
 
         /// <summary>Offer lookup happens before the page is built; make sure we exist first.</summary>
