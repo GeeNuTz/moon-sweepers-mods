@@ -27,7 +27,7 @@ namespace Shipwright
     public sealed class ShipwrightPlugin : BasePlugin
     {
         internal const string BuildTag = "rider3";
-    {
+
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
 
         internal static ManualLogSource L;
@@ -1315,7 +1315,7 @@ namespace Shipwright
             try
             {
                 var vanilla = __result;
-                VanillaVisual = vanilla;
+                VanillaVisual = vanilla != null ? vanilla.transform : null;
                 var host = vanilla != null ? vanilla.transform : parent;
                 if (host == null) { ShipwrightPlugin.L.LogWarning("no host transform for the model"); return; }
 
