@@ -843,6 +843,55 @@ namespace Shipwright
         internal static bool IsFlying => _flying;
         private static float _nextFlightLog;
         private static float _nextRbLog;
+        private static Transform _hoverBody;
+        private static MoonPrototypeVehicle _hoverOwner;
+        private static float _nextHoverLog;
+        private static float _bobPhase;
+
+        private static void DriveVisualHover(MoonPrototypeVehicle vehicle)
+        {
+            try
+            {
+                if (_hoverOwner != vehicle || _hoverBody == null)
+                {
+                    _hoverOwner = vehicle;
+                    _hoverBody = null;
+                    var root = vehicle.transform;
+                    for (int i = 0; i < root.childCount; i++)
+                    {
+                        var c = root.GetChild(i);
+                        if (c != null && c.name != null && c.name.StartsWith("Hovercraft"))
+                        {
+                            _hoverBody = c;
+                            break;
+                        }
+                    }
+                }
+                if (_hoverBody == null) return;
+
+                // Scroll wheel raises and lowers the craft; 0 = on its wheels.
+                var scroll = UnityEngine.InputSystem.Mouse.current != null
+                    ? UnityEngine.InputSystem.Mouse.current.scroll.ReadValue().y
+                    : 0f;
+                if (Mathf.Abs(scroll) > 0.01f)
+                {
+                    Settings.Altitude = Mathf.Clamp(Settings.Altitude + Mathf.Sign(scroll) * 0.25f, 0f, 4f);
+                }
+
+                _bobPhase += Time.fixedDeltaTime * 1.6f;
+                var bob = Settings.Bob ? Mathf.Sin(_bobPhase) * 0.03f : 0f;
+                var p = _hoverBody.localPosition;
+                p.y = Settings.Altitude + bob;
+                _hoverBody.localPosition = p;
+
+                if (Time.time >= _nextHoverLog)
+                {
+                    _nextHoverLog = Time.time + 5f;
+                    ShipwrightPlugin.L.LogInfo($"hover: height={Settings.Altitude:F2} m (scroll to change) bodyY={p.y:F2}");
+                }
+            }
+            catch { }
+        }
 
         /// <summary>
         /// Takes over MoonPrototypeVehicle.FixedUpdate for our craft instead of adding
@@ -851,7 +900,16 @@ namespace Shipwright
         /// </summary>
         public static bool FixedUpdatePrefix(MoonPrototypeVehicle __instance)
         {
-            if (!Settings.Fly || __instance == null) return true;
+            if (__instance == null) return true;
+
+            // The vehicle's rigidbody is kinematic (the game drives it), so real flight is
+            // not available through velocity. Hover is therefore visual: lift our body and
+            // let the scroll wheel change the height. This runs even with Fly off.
+            if (!Settings.Fly)
+            {
+                DriveVisualHover(__instance);
+                return true;
+            }
 
             if (OwnedIndex >= 0 && __instance.Index != OwnedIndex && !IsOurCraft(__instance)) return true;
 
@@ -1257,23 +1315,24 @@ namespace Shipwright
                         // Anything with a collider or an interaction component is part of
                         // the mount prompt: hiding it silently removed "grab the wheel".
                         bool interactive = false;
-                        for (var node = rr.transform; node != null && node != host; node = node.parent)
+                        var own = rr.gameObject;
+                        if (own != null)
                         {
-                            var go = node.gameObject;
-                            if (go == null) continue;
-                            if (go.GetComponent(Il2CppType.Of<Collider>()) != null) { interactive = true; break; }
-                            var comps = go.GetComponents(Il2CppType.Of<MonoBehaviour>());
-                            foreach (var c in comps)
+                            if (own.GetComponent(Il2CppType.Of<Collider>()) != null) interactive = true;
+                            if (!interactive)
                             {
-                                var mb = c.TryCast<MonoBehaviour>();
-                                var tn = mb != null ? mb.GetType().Name : "";
-                                if (tn.IndexOf("Interaction", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                    tn.IndexOf("SelectOnHover", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                    tn.IndexOf("VehicleSeat", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                    tn.IndexOf("Passenger", StringComparison.OrdinalIgnoreCase) >= 0)
-                                { interactive = true; break; }
+                                var comps = own.GetComponents(Il2CppType.Of<MonoBehaviour>());
+                                foreach (var c in comps)
+                                {
+                                    var mb = c.TryCast<MonoBehaviour>();
+                                    var tn = mb != null ? mb.GetType().Name : "";
+                                    if (tn.IndexOf("Interaction", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                        tn.IndexOf("SelectOnHover", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                        tn.IndexOf("VehicleSeat", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                        tn.IndexOf("Passenger", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    { interactive = true; break; }
+                                }
                             }
-                            if (interactive) break;
                         }
                         if (interactive) continue;
                         if (nm.IndexOf("wheel", StringComparison.OrdinalIgnoreCase) >= 0 ||
