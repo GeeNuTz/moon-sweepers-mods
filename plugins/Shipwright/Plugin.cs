@@ -26,7 +26,7 @@ namespace Shipwright
     [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
-        internal const string BuildTag = "rider3";
+        internal const string BuildTag = "rider4";
 
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
 
@@ -156,7 +156,9 @@ namespace Shipwright
                 var fixedUpdate = AccessTools.Method(typeof(MoonPrototypeVehicle), "FixedUpdate");
                 if (fixedUpdate != null)
                 {
-                    harmony.Patch(fixedUpdate, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.FixedUpdatePrefix))));
+                    harmony.Patch(fixedUpdate,
+                        prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.FixedUpdatePrefix))),
+                        postfix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.FixedUpdatePostfix))));
                     Log.LogInfo("patched MoonPrototypeVehicle.FixedUpdate (flight takes over when Fly is on)");
                 }
                 else Log.LogWarning("MoonPrototypeVehicle.FixedUpdate not found");
@@ -906,21 +908,14 @@ namespace Shipwright
                 _bobPhase += Time.fixedDeltaTime * 1.6f;
                 var bob = Settings.Bob ? Mathf.Sin(_bobPhase) * 0.03f : 0f;
                 var p = _hoverBody.localPosition;
-                var wanted = Settings.Altitude + bob;
+                // Height itself is applied to the rigidbody (FixedUpdatePostfix); the body only bobs.
+                var wanted = bob;
                 var delta = wanted - p.y;
                 p.y = wanted;
                 _hoverBody.localPosition = p;
 
                 // The rider is parented to the vehicle, not to our body: carry anything in
                 // the seat/passenger chain by the same delta so it rises with the craft.
-                if (Mathf.Abs(delta) > 0.0001f && VanillaVisual != null)
-                {
-                    // The rider sits under the vanilla visual root (seats live there), so it
-                    // has to travel with the body or the craft passes through the astronaut.
-                    var vp = VanillaVisual.localPosition;
-                    vp.y += delta;
-                    VanillaVisual.localPosition = vp;
-                }
                 if (Mathf.Abs(delta) > 0.0001f && _riderRoots.Count > 0)
                 {
                     foreach (var seat in _riderRoots)
@@ -946,6 +941,44 @@ namespace Shipwright
         /// velocity on top of the game's physics: that fight is what broke steering and
         /// pushed the hull into terrain. Returns false to skip the original.
         /// </summary>
+        private static float _appliedLift;
+        private static MoonPrototypeVehicle _liftOwner;
+
+        /// <summary>
+        /// Runs after the game's FixedUpdate. The vehicle is kinematic, so the game writes its
+        /// transform there; lifting in the prefix would be overwritten. This applies only the
+        /// delta, so the craft can drive up ramps and still hover over the belts.
+        /// </summary>
+        public static void FixedUpdatePostfix(MoonPrototypeVehicle __instance)
+        {
+            try
+            {
+                if (__instance == null || Settings.Fly) return;
+                if (_liftOwner != __instance) { _liftOwner = __instance; _appliedLift = Settings.Altitude; return; }
+
+                var target = Settings.Altitude;
+                var delta = target - _appliedLift;
+                if (Mathf.Abs(delta) < 0.002f) return;
+
+                var rb = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                if (rb != null)
+                {
+                    var p = rb.position;
+                    p.y += delta;
+                    rb.position = p;
+                    var t = rb.transform;
+                    var tp = t.position; tp.y = p.y; t.position = tp;
+                }
+                else
+                {
+                    var t = __instance.transform;
+                    var p = t.position; p.y += delta; t.position = p;
+                }
+                _appliedLift = target;
+            }
+            catch { }
+        }
+
         public static bool FixedUpdatePrefix(MoonPrototypeVehicle __instance)
         {
             if (__instance == null) return true;
