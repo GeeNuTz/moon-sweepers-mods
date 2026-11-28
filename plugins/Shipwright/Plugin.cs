@@ -847,6 +847,7 @@ namespace Shipwright
         private static MoonPrototypeVehicle _hoverOwner;
         private static float _nextHoverLog;
         private static float _bobPhase;
+        private static readonly List<Transform> _riderRoots = new List<Transform>();
 
         private static void DriveVisualHover(MoonPrototypeVehicle vehicle)
         {
@@ -857,14 +858,35 @@ namespace Shipwright
                     _hoverOwner = vehicle;
                     _hoverBody = null;
                     var root = vehicle.transform;
+                    _riderRoots.Clear();
                     for (int i = 0; i < root.childCount; i++)
                     {
                         var c = root.GetChild(i);
-                        if (c != null && c.name != null && c.name.StartsWith("Hovercraft"))
+                        if (c == null || c.name == null) continue;
+                        if (c.name.StartsWith("Hovercraft")) { _hoverBody = c; continue; }
+                        var n = c.name.ToLowerInvariant();
+                        if (n.Contains("seat") || n.Contains("driver") || n.Contains("passenger") ||
+                            n.Contains("rider") || n.Contains("player"))
                         {
-                            _hoverBody = c;
-                            break;
+                            _riderRoots.Add(c);
                         }
+                    }
+                    if (_nextHoverLog <= Time.time)
+                    {
+                        _nextHoverLog = Time.time + 5f;
+                        ShipwrightPlugin.L.LogInfo($"hover seats: {_riderRoots.Count} ({string.Join(", ", _riderRoots.ConvertAll(x => x.name))})");
+                        try
+                        {
+                            var pl = GameObject.FindWithTag("Player");
+                            var chain = "";
+                            for (var t = pl != null ? pl.transform : null; t != null; t = t.parent)
+                            {
+                                chain += t.name + " < ";
+                                if (chain.Length > 160) break;
+                            }
+                            ShipwrightPlugin.L.LogInfo("player chain: " + chain);
+                        }
+                        catch (Exception e) { ShipwrightPlugin.L.LogInfo("player chain unknown: " + e.Message); }
                     }
                 }
                 if (_hoverBody == null) return;
@@ -881,8 +903,23 @@ namespace Shipwright
                 _bobPhase += Time.fixedDeltaTime * 1.6f;
                 var bob = Settings.Bob ? Mathf.Sin(_bobPhase) * 0.03f : 0f;
                 var p = _hoverBody.localPosition;
-                p.y = Settings.Altitude + bob;
+                var wanted = Settings.Altitude + bob;
+                var delta = wanted - p.y;
+                p.y = wanted;
                 _hoverBody.localPosition = p;
+
+                // The rider is parented to the vehicle, not to our body: carry anything in
+                // the seat/passenger chain by the same delta so it rises with the craft.
+                if (Mathf.Abs(delta) > 0.0001f && _riderRoots.Count > 0)
+                {
+                    foreach (var seat in _riderRoots)
+                    {
+                        if (seat == null) continue;
+                        var sp = seat.localPosition;
+                        sp.y += delta;
+                        seat.localPosition = sp;
+                    }
+                }
 
                 if (Time.time >= _nextHoverLog)
                 {
