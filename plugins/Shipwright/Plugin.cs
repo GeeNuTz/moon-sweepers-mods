@@ -842,6 +842,7 @@ namespace Shipwright
         }
         internal static bool IsFlying => _flying;
         private static float _nextFlightLog;
+        private static float _nextRbLog;
 
         /// <summary>
         /// Takes over MoonPrototypeVehicle.FixedUpdate for our craft instead of adding
@@ -878,6 +879,18 @@ namespace Shipwright
             catch { }
 
             bool driven = __instance.IsDriven;
+            if (driven && Time.time >= _nextRbLog)
+            {
+                _nextRbLog = Time.time + 5f;
+                try
+                {
+                    var rb = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                    ShipwrightPlugin.L.LogInfo(rb == null
+                        ? "driven: no Rigidbody on the vehicle"
+                        : $"driven: kinematic={rb.isKinematic} constraints={rb.constraints} mass={rb.mass:F1} useGravity={rb.useGravity} y={__instance.transform.position.y:F2}");
+                }
+                catch (Exception e) { ShipwrightPlugin.L.LogWarning("rb probe: " + e.Message); }
+            }
             // Flight is for an occupied craft. Standing next to one must not lift it.
             bool near = driven && PlayerOnBoard(__instance);
             bool aboard = _flying ? (_awaySince < 0f || Time.time - _awaySince < 2f) : near;
@@ -1232,13 +1245,28 @@ namespace Shipwright
                 if (vanilla != null)
                 {
                     var renderers = vanilla.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true);
+                    var hiddenNames = new List<string>();
                     foreach (var r in renderers)
                     {
                         var rr = r.TryCast<Renderer>();
                         if (rr == null) continue;
+                        // Keep anything the player interacts with visible: the mount
+                        // prompt targets the steering wheel, and hiding it looked like
+                        // "the craft cannot be grabbed".
+                        var nm = rr.gameObject != null ? rr.gameObject.name : "";
+                        if (nm.IndexOf("wheel", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            nm.IndexOf("steer", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            nm.IndexOf("handle", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            nm.IndexOf("seat", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            nm.IndexOf("interact", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            continue;
+                        }
                         rr.enabled = false;
                         hidden++;
+                        if (hiddenNames.Count < 24) hiddenNames.Add(nm);
                     }
+                    ShipwrightPlugin.L.LogInfo("vanilla hidden: " + string.Join(", ", hiddenNames));
                 }
 
                 // Prefer a real OBJ through Moon Framework (its AttachModel is documented
