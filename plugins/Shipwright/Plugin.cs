@@ -26,7 +26,7 @@ namespace Shipwright
     [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
-        internal const string BuildTag = "rider4";
+        internal const string BuildTag = "rider5";
 
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
 
@@ -894,8 +894,6 @@ namespace Shipwright
                         catch (Exception e) { ShipwrightPlugin.L.LogInfo("player chain unknown: " + e.Message); }
                     }
                 }
-                if (_hoverBody == null) return;
-
                 // Scroll wheel raises and lowers the craft; 0 = on its wheels.
                 var scroll = UnityEngine.InputSystem.Mouse.current != null
                     ? UnityEngine.InputSystem.Mouse.current.scroll.ReadValue().y
@@ -905,6 +903,7 @@ namespace Shipwright
                     Settings.Altitude = Mathf.Clamp(Settings.Altitude + Mathf.Sign(scroll) * 0.25f, 0f, 4f);
                 }
 
+                if (_hoverBody == null) return;
                 _bobPhase += Time.fixedDeltaTime * 1.6f;
                 var bob = Settings.Bob ? Mathf.Sin(_bobPhase) * 0.03f : 0f;
                 var p = _hoverBody.localPosition;
@@ -927,10 +926,11 @@ namespace Shipwright
                     }
                 }
 
+                if (_hoverBody == null) return;
                 if (Time.time >= _nextHoverLog)
                 {
                     _nextHoverLog = Time.time + 5f;
-                    ShipwrightPlugin.L.LogInfo($"hover: height={Settings.Altitude:F2} m (scroll to change) bodyY={p.y:F2}");
+                    ShipwrightPlugin.L.LogInfo($"hover body: height={Settings.Altitude:F2} m bodyY={p.y:F2}");
                 }
             }
             catch { }
@@ -941,40 +941,54 @@ namespace Shipwright
         /// velocity on top of the game's physics: that fight is what broke steering and
         /// pushed the hull into terrain. Returns false to skip the original.
         /// </summary>
-        private static float _appliedLift;
-        private static MoonPrototypeVehicle _liftOwner;
+        private static float _latestGroundY = float.NegativeInfinity;
+        private static float _nextHoverProbeLog;
 
         /// <summary>
-        /// Runs after the game's FixedUpdate. The vehicle is kinematic, so the game writes its
-        /// transform there; lifting in the prefix would be overwritten. This applies only the
-        /// delta, so the craft can drive up ramps and still hover over the belts.
+        /// Real hover, after the game has written the vehicle's transform: find the highest
+        /// surface under the craft (ground, a belt, a mountain), then hold Ride/HoverAltitude
+        /// metres above it. Smooth, so it does not teleport, and it never digs into terrain.
         /// </summary>
         public static void FixedUpdatePostfix(MoonPrototypeVehicle __instance)
         {
             try
             {
                 if (__instance == null || Settings.Fly) return;
-                if (_liftOwner != __instance) { _liftOwner = __instance; _appliedLift = Settings.Altitude; return; }
-
-                var target = Settings.Altitude;
-                var delta = target - _appliedLift;
-                if (Mathf.Abs(delta) < 0.002f) return;
-
                 var rb = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                var tr = __instance.transform;
+                if (tr == null) return;
+
+                var origin = tr.position + Vector3.up * 2.0f;
+                float ground = float.NegativeInfinity;
+                var hits = Physics.RaycastAll(origin, Vector3.down, 80f, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    var col = hits[i].collider;
+                    if (col == null || col.transform == null) continue;
+                    if (col.transform.IsChildOf(tr)) continue;      // our own body
+                    ground = Mathf.Max(ground, hits[i].point.y);
+                }
+                _latestGroundY = ground;
+
+                if (float.IsNegativeInfinity(ground)) return;
+                var target = ground + Mathf.Max(0f, Settings.Altitude) + 0.05f;
+                var y = Mathf.MoveTowards(tr.position.y, target, 12f * Time.fixedDeltaTime);
+
                 if (rb != null)
                 {
                     var p = rb.position;
-                    p.y += delta;
+                    p.y = y;
                     rb.position = p;
-                    var t = rb.transform;
-                    var tp = t.position; tp.y = p.y; t.position = tp;
                 }
-                else
+                var tp = tr.position;
+                tp.y = y;
+                tr.position = tp;
+
+                if (Time.time >= _nextHoverProbeLog)
                 {
-                    var t = __instance.transform;
-                    var p = t.position; p.y += delta; t.position = p;
+                    _nextHoverProbeLog = Time.time + 5f;
+                    ShipwrightPlugin.L.LogInfo($"hover: ground={ground:F2} y={y:F2} target={target:F2} set={Settings.Altitude:F2}");
                 }
-                _appliedLift = target;
             }
             catch { }
         }
