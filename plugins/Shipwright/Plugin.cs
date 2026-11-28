@@ -1254,6 +1254,28 @@ namespace Shipwright
                         // prompt targets the steering wheel, and hiding it looked like
                         // "the craft cannot be grabbed".
                         var nm = rr.gameObject != null ? rr.gameObject.name : "";
+                        // Anything with a collider or an interaction component is part of
+                        // the mount prompt: hiding it silently removed "grab the wheel".
+                        bool interactive = false;
+                        for (var t = rr.transform; t != null && t != host && t != null; t = t.parent)
+                        {
+                            var go = t.gameObject;
+                            if (go == null) continue;
+                            if (go.GetComponent(Il2CppType.Of<Collider>()) != null) { interactive = true; break; }
+                            var comps = go.GetComponents(Il2CppType.Of<MonoBehaviour>());
+                            foreach (var c in comps)
+                            {
+                                var mb = c.TryCast<MonoBehaviour>();
+                                var tn = mb != null ? mb.GetType().Name : "";
+                                if (tn.IndexOf("Interaction", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                    tn.IndexOf("SelectOnHover", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                    tn.IndexOf("VehicleSeat", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                    tn.IndexOf("Passenger", StringComparison.OrdinalIgnoreCase) >= 0)
+                                { interactive = true; break; }
+                            }
+                            if (interactive) break;
+                        }
+                        if (interactive) continue;
                         if (nm.IndexOf("wheel", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             nm.IndexOf("steer", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             nm.IndexOf("handle", StringComparison.OrdinalIgnoreCase) >= 0 ||
