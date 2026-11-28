@@ -26,6 +26,8 @@ namespace Shipwright
     [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
+        internal const string BuildTag = "rider3";
+    {
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
 
         internal static ManualLogSource L;
@@ -848,6 +850,7 @@ namespace Shipwright
         private static float _nextHoverLog;
         private static float _bobPhase;
         private static readonly List<Transform> _riderRoots = new List<Transform>();
+        internal static Transform VanillaVisual;
 
         private static void DriveVisualHover(MoonPrototypeVehicle vehicle)
         {
@@ -910,6 +913,14 @@ namespace Shipwright
 
                 // The rider is parented to the vehicle, not to our body: carry anything in
                 // the seat/passenger chain by the same delta so it rises with the craft.
+                if (Mathf.Abs(delta) > 0.0001f && VanillaVisual != null)
+                {
+                    // The rider sits under the vanilla visual root (seats live there), so it
+                    // has to travel with the body or the craft passes through the astronaut.
+                    var vp = VanillaVisual.localPosition;
+                    vp.y += delta;
+                    VanillaVisual.localPosition = vp;
+                }
                 if (Mathf.Abs(delta) > 0.0001f && _riderRoots.Count > 0)
                 {
                     foreach (var seat in _riderRoots)
@@ -1304,6 +1315,7 @@ namespace Shipwright
             try
             {
                 var vanilla = __result;
+                VanillaVisual = vanilla;
                 var host = vanilla != null ? vanilla.transform : parent;
                 if (host == null) { ShipwrightPlugin.L.LogWarning("no host transform for the model"); return; }
 
