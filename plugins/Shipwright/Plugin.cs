@@ -663,7 +663,7 @@ namespace Shipwright
                 var it = arr[idx];
                 if (src == null || it == null) { ShipwrightPlugin.L.LogWarning("catalogue item missing"); return; }
 
-                it.name = string.IsNullOrWhiteSpace(Settings.VehicleName) ? "Hover Scooter" : Settings.VehicleName;
+                it.name = string.IsNullOrWhiteSpace(Settings.VehicleName) ? "Hovercraft" : Settings.VehicleName;
                 it.hint = "A single-seat hovercraft: no brushes, no hopper. It only flies.";
                 it.work = src.work;
                 it.width = src.width;
