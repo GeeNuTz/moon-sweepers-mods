@@ -857,6 +857,17 @@ namespace Shipwright
             try
             {
                 var rbu = __instance.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                // Kinematic vehicles are driven by the game. Writing velocity there only
+                // produces "Setting linear velocity of a kinematic body" and does nothing.
+                if (rbu != null && rbu.isKinematic)
+                {
+                    if (Time.time >= _nextFlightLog)
+                    {
+                        _nextFlightLog = Time.time + 10f;
+                        ShipwrightPlugin.L.LogInfo("flight skipped: vehicle rigidbody is kinematic (game-driven)");
+                    }
+                    return true;
+                }
                 if (rbu != null && !rbu.isKinematic && Vector3.Dot(rbu.rotation * Vector3.up, Vector3.up) < 0.5f)
                 {
                     rbu.rotation = Quaternion.Euler(0f, rbu.rotation.eulerAngles.y, 0f);
@@ -867,7 +878,8 @@ namespace Shipwright
             catch { }
 
             bool driven = __instance.IsDriven;
-            bool near = driven || PlayerOnBoard(__instance);
+            // Flight is for an occupied craft. Standing next to one must not lift it.
+            bool near = driven && PlayerOnBoard(__instance);
             bool aboard = _flying ? (_awaySince < 0f || Time.time - _awaySince < 2f) : near;
             if (near) _awaySince = -1f;
             else if (_awaySince < 0f) _awaySince = Time.time;
@@ -1561,6 +1573,9 @@ namespace Shipwright
 
                 var boundsA = a.Count > 0 ? BoundsOf(a) : new Bounds();
                 var boundsB = b.Count > 0 ? BoundsOf(b) : new Bounds();
+                ShipwrightPlugin.L.LogInfo(
+                    $"mesh orientations: swapYZ size=({boundsA.size.x:F2}, {boundsA.size.y:F2}, {boundsA.size.z:F2}) | " +
+                    $"raw size=({boundsB.size.x:F2}, {boundsB.size.y:F2}, {boundsB.size.z:F2})");
                 float Flat(Bounds bd) => bd.size.y / Mathf.Max(0.001f, Mathf.Max(bd.size.x, bd.size.z));
                 var useA = a.Count > 0 && (b.Count == 0 || Flat(boundsA) <= Flat(boundsB));
                 var parts = useA ? a : b;
