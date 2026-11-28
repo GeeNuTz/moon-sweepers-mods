@@ -5,8 +5,8 @@ Built against the Interop assemblies the ModEngine patcher generates at runtime.
 
 | plugin | what it does | status |
 |---|---|---|
-| **Shipwright** | Replaces one vanilla vehicle's model with a hoverboard (or a bike). The vehicle stays a real vehicle: garage purchase, enter key, seats, save entry, co-op replication. | compiles; model swap not yet seen in-game |
-| **Bang** | Fires a hitscan ray from the camera; on a co-op player it shoves the remote body and logs exactly what the avatar carries. | loads; effect unverified |
+| **Shipwright** | Adds a hovercraft as its own catalogue vehicle: garage card with its own portrait and price, buy / callback / storage through the game's own systems, 100 km/h, no cleaning, flight on the vehicle's physics. | in game, **work in progress**: the body loads as a mesh but its scale and orientation are wrong (renders as a sliver), so it is not shipped as install-ready |
+| **Bang** | Fires a hitscan ray from the camera; on a co-op player it shoves the remote body and logs exactly what the avatar carries. | loads; shipped as install-ready ($Drive: Mods/Moon Sweepers/Bang); co-op effect not yet verified by a second player |
 
 ## How Shipwright works (and why this way)
 
