@@ -78,6 +78,13 @@ namespace Shipwright
             Settings.NoClean = _noClean.Value;
             CleanEntry = _noClean;
             _name = Config.Bind("Ride", "VehicleName", "Hovercraft", "Catalogue name shown in the garage and on pad.");
+            // One-time rename: the old display name is replaced wherever it was saved.
+            if (_name.Value == "Hover Scooter" || _name.Value == "Hovercraft ")
+            {
+                _name.Value = "Hovercraft";
+                Config.Save();
+                Log.LogInfo("renamed vehicle to 'Hovercraft'");
+            }
             _targetKmh = Config.Bind("Ride", "TargetKmh", 100f, "Cruise speed in km/h (boost is the game's own Shift boost).");
             _kmhPerUnit = Config.Bind("Ride", "KmhPerCatalogueUnit", 1.48f,
                 "km/h per catalogue speed unit. Measured: 85.4 units read 122 km/h in game, so 1.43.");
@@ -88,7 +95,7 @@ namespace Shipwright
             _footprint = Config.Bind("Ride", "SizeScale", 1.0f,
                 "Body size multiplier on top of the rider-relative size (1.0 = 1.55 m long deck for a 1.3 m rider).");
             Settings.Footprint = _footprint.Value;
-            _useObj = Config.Bind("Model", "UseObjModel", false,
+            _useObj = Config.Bind("Model", "UseObjModel", true,
                 "Try the OBJ body through Moon Framework's AttachModel. Off: the framework rejects this mesh with ArgumentOutOfRangeException.");
             Settings.UseObj = _useObj.Value;
             _fly = Config.Bind("Ride", "Fly", false,
@@ -108,7 +115,9 @@ namespace Shipwright
                 "Flight height above the ground, in metres. The scroll wheel changes it in game (0..6).");
             Settings.Altitude = _altitude.Value;
             AltEntry = _altitude;
-            Settings.Lift = Settings.Altitude;
+            // NB: do not overwrite Settings.Lift here. Lift (Model/HoverLift) is the
+            // body's look offset; Altitude (Ride/HoverAltitude) is flight height.
+            // Writing one into the other is why the model's height kept changing.
 
             // Log the catalogue up front so the config can name a vehicle we actually have.
             VehicleModelPatch.DumpCatalogue();
@@ -1532,8 +1541,30 @@ namespace Shipwright
             try
             {
                 var path = AssetPath("hovercraft.obj");
-                var parts = ObjMesh.Load(path);
-                if (parts.Count == 0) { ShipwrightPlugin.L.LogWarning("no mesh at " + path); return null; }
+                // Try both axes and keep the flatter result: a vehicle is wider than it
+                // is tall, so the wrong orientation shows up as a thin sliver.
+                var a = ObjMesh.Load(path, true);
+                var b = ObjMesh.Load(path, false);
+                if (a.Count == 0 && b.Count == 0) { ShipwrightPlugin.L.LogWarning("no mesh at " + path); return null; }
+
+                Bounds BoundsOf(List<ObjMesh.Part> parts)
+                {
+                    var first = true;
+                    var bounds = new Bounds();
+                    foreach (var part in parts)
+                    {
+                        if (first) { bounds = part.Mesh.bounds; first = false; }
+                        else bounds.Encapsulate(part.Mesh.bounds);
+                    }
+                    return bounds;
+                }
+
+                var boundsA = a.Count > 0 ? BoundsOf(a) : new Bounds();
+                var boundsB = b.Count > 0 ? BoundsOf(b) : new Bounds();
+                float Flat(Bounds bd) => bd.size.y / Mathf.Max(0.001f, Mathf.Max(bd.size.x, bd.size.z));
+                var useA = a.Count > 0 && (b.Count == 0 || Flat(boundsA) <= Flat(boundsB));
+                var parts = useA ? a : b;
+                var bounds = useA ? boundsA : boundsB;
 
                 var colors = new Dictionary<string, Color>
                 {
@@ -1547,10 +1578,13 @@ namespace Shipwright
 
                 var root = new GameObject("Hovercraft");
                 root.transform.SetParent(parent, false);
+                var body = new GameObject("Body");
+                body.transform.SetParent(root.transform, false);
+
                 foreach (var part in parts)
                 {
                     var go = new GameObject(part.Name);
-                    go.transform.SetParent(root.transform, false);
+                    go.transform.SetParent(body.transform, false);
                     go.AddComponent(Il2CppType.Of<MeshFilter>());
                     var mf = go.GetComponent(Il2CppType.Of<MeshFilter>()).TryCast<MeshFilter>();
                     if (mf != null) mf.sharedMesh = part.Mesh;
@@ -1562,10 +1596,30 @@ namespace Shipwright
                         mr.material = GameMat(key, colors[key]);
                     }
                 }
-                ShipwrightPlugin.L.LogInfo($"mesh body: {parts.Count} material groups");
+
+                // Normalise: longest horizontal side to the rover's length, centred on
+                // the origin, lowest point on y = 0.
+                var horizontal = Mathf.Max(bounds.size.x, bounds.size.z);
+                var target = 2.6f * Mathf.Max(0.2f, Settings.Footprint);
+                var scale = horizontal > 0.001f ? target / horizontal : 1f;
+                body.transform.localScale = new Vector3(scale, scale, scale);
+                body.transform.localPosition = new Vector3(
+                    -bounds.center.x * scale,
+                    -bounds.min.y * scale,
+                    -bounds.center.z * scale);
+
+                ShipwrightPlugin.L.LogInfo(
+                    $"mesh body: {parts.Count} groups, swapYZ={useA}, " +
+                    $"bounds=({bounds.size.x:F2}, {bounds.size.y:F2}, {bounds.size.z:F2}) " +
+                    $"scale={scale:F3} target={target:F2}");
+
                 return root;
             }
-            catch (Exception e) { ShipwrightPlugin.L.LogError("mesh body failed: " + e.Message); return null; }
+            catch (Exception e)
+            {
+                ShipwrightPlugin.L.LogError("mesh body failed: " + e);
+                return null;
+            }
         }
 
         private static GameObject BuildBike(MoonPrototypeModels m, Transform parent)
@@ -1615,7 +1669,7 @@ namespace Shipwright
             public Vector3 Center;
         }
 
-        internal static List<Part> Load(string path)
+        internal static List<Part> Load(string path, bool swapYZ = true)
         {
             var result = new List<Part>();
             if (!System.IO.File.Exists(path)) return result;
@@ -1635,11 +1689,12 @@ namespace Shipwright
                 switch (t[0])
                 {
                     case "v":
-                        // Blender: X right, Y forward, Z up -> Unity: X right, Y up, Z forward
-                        verts.Add(new Vector3(
-                            float.Parse(t[1], System.Globalization.CultureInfo.InvariantCulture),
-                            float.Parse(t[3], System.Globalization.CultureInfo.InvariantCulture),
-                            float.Parse(t[2], System.Globalization.CultureInfo.InvariantCulture)));
+                        // Blender: X right, Y forward, Z up -> Unity: X right, Y up, Z forward.
+                        // swapYZ=false keeps a file that is already Y-up.
+                        var fx = float.Parse(t[1], System.Globalization.CultureInfo.InvariantCulture);
+                        var fy = float.Parse(t[2], System.Globalization.CultureInfo.InvariantCulture);
+                        var fz = float.Parse(t[3], System.Globalization.CultureInfo.InvariantCulture);
+                        verts.Add(swapYZ ? new Vector3(fx, fz, fy) : new Vector3(fx, fy, fz));
                         break;
                     case "vn":
                         normals.Add(new Vector3(
