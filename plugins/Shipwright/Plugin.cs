@@ -1257,9 +1257,9 @@ namespace Shipwright
                         // Anything with a collider or an interaction component is part of
                         // the mount prompt: hiding it silently removed "grab the wheel".
                         bool interactive = false;
-                        for (var t = rr.transform; t != null && t != host && t != null; t = t.parent)
+                        for (var node = rr.transform; node != null && node != host; node = node.parent)
                         {
-                            var go = t.gameObject;
+                            var go = node.gameObject;
                             if (go == null) continue;
                             if (go.GetComponent(Il2CppType.Of<Collider>()) != null) { interactive = true; break; }
                             var comps = go.GetComponents(Il2CppType.Of<MonoBehaviour>());
