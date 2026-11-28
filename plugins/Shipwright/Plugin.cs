@@ -1302,52 +1302,21 @@ namespace Shipwright
                 int hidden = 0;
                 if (vanilla != null)
                 {
+                    // Hide with Renderer.forceRenderingOff, not enabled=false: the colliders,
+                    // the mount prompt and the seats live on those objects, and disabling the
+                    // renderer took the whole interaction with it.
                     var renderers = vanilla.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true);
                     var hiddenNames = new List<string>();
                     foreach (var r in renderers)
                     {
                         var rr = r.TryCast<Renderer>();
                         if (rr == null) continue;
-                        // Keep anything the player interacts with visible: the mount
-                        // prompt targets the steering wheel, and hiding it looked like
-                        // "the craft cannot be grabbed".
-                        var nm = rr.gameObject != null ? rr.gameObject.name : "";
-                        // Anything with a collider or an interaction component is part of
-                        // the mount prompt: hiding it silently removed "grab the wheel".
-                        bool interactive = false;
-                        var own = rr.gameObject;
-                        if (own != null)
-                        {
-                            if (own.GetComponent(Il2CppType.Of<Collider>()) != null) interactive = true;
-                            if (!interactive)
-                            {
-                                var comps = own.GetComponents(Il2CppType.Of<MonoBehaviour>());
-                                foreach (var c in comps)
-                                {
-                                    var mb = c.TryCast<MonoBehaviour>();
-                                    var tn = mb != null ? mb.GetType().Name : "";
-                                    if (tn.IndexOf("Interaction", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                        tn.IndexOf("SelectOnHover", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                        tn.IndexOf("VehicleSeat", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                        tn.IndexOf("Passenger", StringComparison.OrdinalIgnoreCase) >= 0)
-                                    { interactive = true; break; }
-                                }
-                            }
-                        }
-                        if (interactive) continue;
-                        if (nm.IndexOf("wheel", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            nm.IndexOf("steer", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            nm.IndexOf("handle", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            nm.IndexOf("seat", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            nm.IndexOf("interact", StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            continue;
-                        }
-                        rr.enabled = false;
+                        try { rr.forceRenderingOff = true; }
+                        catch { rr.enabled = false; }
                         hidden++;
-                        if (hiddenNames.Count < 24) hiddenNames.Add(nm);
+                        if (hiddenNames.Count < 12 && rr.gameObject != null) hiddenNames.Add(rr.gameObject.name);
                     }
-                    ShipwrightPlugin.L.LogInfo("vanilla hidden: " + string.Join(", ", hiddenNames));
+                    ShipwrightPlugin.L.LogInfo($"vanilla hidden: {hidden} ({string.Join(", ", hiddenNames)})");
                 }
 
                 // Prefer a real OBJ through Moon Framework (its AttachModel is documented
