@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "scooter-obj";
+        internal const string BuildTag = "no-fight";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -205,6 +205,9 @@ namespace Shipwright
                     // VehicleSweepGuide does it) instead of patching the game's FixedUpdate.
                     try
                     {
+                        harmony.Patch(fixedUpdate,
+                            prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.FixedUpdatePrefix))));
+                        Log.LogInfo("patched MoonPrototypeVehicle.FixedUpdate (skipped while flying)");
                         if (!HoverDriver.Exists) AddComponent<HoverDriver>();
                         Log.LogInfo("hover driver attached (MoonWalker.mountedVehicle + LateUpdate)");
                     }
@@ -1105,6 +1108,9 @@ namespace Shipwright
         public static bool FixedUpdatePrefix(MoonPrototypeVehicle __instance)
         {
             if (__instance == null) return true;
+            // While the craft is airborne our driver owns the body; letting the game's
+            // ground controller run too is what snapped it back to the surface.
+            if (!Settings.Fly && Settings.Altitude > 0.05f) return false;
 
             // The vehicle's rigidbody is kinematic (the game drives it), so real flight is
             // not available through velocity. Hover is therefore visual: lift our body and
