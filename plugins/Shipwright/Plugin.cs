@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "ground-fallback";
+        internal const string BuildTag = "no-drift";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -2376,6 +2376,10 @@ namespace Shipwright
                 float throttle = 0f, steer = 0f;
                 try { if (!MoonInput.Typing) { throttle = MoonInput.Throttle; steer = MoonInput.Steer; } }
                 catch { }
+                // Analogue axes never read exactly zero: without a dead zone the craft banks
+                // and yaws on its own, which reads as "it goes left by itself".
+                if (Mathf.Abs(throttle) < 0.15f) throttle = 0f;
+                if (Mathf.Abs(steer) < 0.15f) steer = 0f;
                 bool boosting = false;
                 try { boosting = MoonInput.Boost.Held && !MoonInput.Typing; } catch { }
 
@@ -2390,7 +2394,18 @@ namespace Shipwright
                 float pitch = -throttle * pitchRate;
                 float roll = -steer * rollRate;
                 var wantSpin = tr.TransformDirection(new Vector3(pitch, 0f, roll));
-                _body.angularVelocity = Vector3.Lerp(_body.angularVelocity, wantSpin, 8f * Time.fixedDeltaTime);
+                if (throttle == 0f && steer == 0f)
+                {
+                    // level assist: with no input, stop rolling and hold the current heading
+                    wantSpin = Vector3.zero;
+                    var av = _body.angularVelocity;
+                    av.y *= 0.85f;
+                    _body.angularVelocity = Vector3.Lerp(av, Vector3.zero, 3f * Time.fixedDeltaTime);
+                }
+                else
+                {
+                    _body.angularVelocity = Vector3.Lerp(_body.angularVelocity, wantSpin, 8f * Time.fixedDeltaTime);
+                }
 
                 // ---- the only change from the Roadster: hold the selected height ----
                 vel = _body.linearVelocity;
