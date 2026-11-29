@@ -31,6 +31,62 @@ namespace Shipwright
         /// disassembled from GameAssembly.dll — the metadata (v108) is unreadable by every
         /// public dumper, but the runtime still knows where each method lives.
         /// </summary>
+        private static Type _roadsterFlight;
+        private static FieldInfo _roadsterBody;
+
+        /// <summary>
+        /// Option 2: keep LunarRoadster's own flight and only rewrite its vertical velocity.
+        /// The Roadster already flies exactly as wanted; patching its postfix adds the height
+        /// hold without reimplementing its thrust, attitude or takeoff.
+        /// </summary>
+        internal static void PatchRoadsterFlight(Harmony harmony)
+        {
+            try
+            {
+                var asm = AppDomain.CurrentDomain.GetAssemblies()
+                    .FirstOrDefault(a => a.GetName().Name == "LunarRoadster");
+                if (asm == null) { L.LogInfo("roadster patch: LunarRoadster not loaded"); return; }
+                _roadsterFlight = asm.GetType("LunarRoadster.Flight");
+                if (_roadsterFlight == null) { L.LogInfo("roadster patch: Flight type not found"); return; }
+                _roadsterBody = AccessTools.Field(_roadsterFlight, "body");
+                var fixedUpdate = AccessTools.Method(_roadsterFlight, "FixedUpdate");
+                if (fixedUpdate == null) { L.LogInfo("roadster patch: FixedUpdate not found"); return; }
+                var post = AccessTools.Method(typeof(VehicleModelPatch), nameof(RoadsterFlightPostfix));
+                harmony.Patch(fixedUpdate, postfix: new HarmonyMethod(post));
+                L.LogInfo("roadster patch: Flight.FixedUpdate postfixed (height hold only)");
+            }
+            catch (Exception e) { L.LogWarning("roadster patch failed: " + e.Message); }
+        }
+
+        /// <summary>Holds Settings.Altitude above the highest surface, or does nothing at 0.</summary>
+        public static void RoadsterFlightPostfix(object __instance)
+        {
+            try
+            {
+                if (__instance == null || Settings.Altitude <= 0.05f) return;
+                var body = _roadsterBody?.GetValue(__instance) as Rigidbody;
+                if (body == null) return;
+
+                var pos = body.position;
+                float ground = float.NegativeInfinity;
+                var hits = Physics.RaycastAll(pos + Vector3.up * 2f, Vector3.down, 200f, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    var col = hits[i].collider;
+                    if (col == null || col.transform == null) continue;
+                    if (col.transform.IsChildOf(body.transform)) continue;
+                    if (hits[i].point.y > ground) ground = hits[i].point.y;
+                }
+                if (float.IsNegativeInfinity(ground)) return;
+
+                var target = ground + Settings.Altitude + 0.05f;
+                var v = body.linearVelocity;
+                v.y = Mathf.Clamp((target - pos.y) * 4f, -3f, 6f);
+                body.linearVelocity = v;
+            }
+            catch { }
+        }
+
         internal static void DumpMethods<T>(string label)
         {
             try
@@ -64,7 +120,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "jump-latch";
+        internal const string BuildTag = "roadster-patch";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -205,6 +261,7 @@ namespace Shipwright
                     // VehicleSweepGuide does it) instead of patching the game's FixedUpdate.
                     try
                     {
+                        PatchRoadsterFlight(harmony);
                         harmony.Patch(fixedUpdate,
                             prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.FixedUpdatePrefix))));
                         Log.LogInfo("patched MoonPrototypeVehicle.FixedUpdate (skipped while flying)");
