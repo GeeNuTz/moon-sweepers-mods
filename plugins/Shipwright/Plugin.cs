@@ -162,8 +162,15 @@ namespace Shipwright
                 {
                     // Hover runs from HoverDriver (a real MonoBehaviour, attached the same way
                     // VehicleSweepGuide does it) instead of patching the game's FixedUpdate.
-                    AddComponent<HoverDriver>();
-                    Log.LogInfo("hover driver attached (MoonWalker.mountedVehicle + LateUpdate)");
+                    try
+                    {
+                        AddComponent<HoverDriver>();
+                        Log.LogInfo("hover driver attached (MoonWalker.mountedVehicle + LateUpdate)");
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.LogError("hover driver could not attach: " + ex);
+                    }
                 }
                 else Log.LogWarning("MoonPrototypeVehicle.FixedUpdate not found");
 
