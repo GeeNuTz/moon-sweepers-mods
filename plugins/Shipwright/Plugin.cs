@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "dump1";
+        internal const string BuildTag = "roadster-flight";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -2246,22 +2246,32 @@ namespace Shipwright
 
                 var targetY = ground + Settings.Altitude + 0.05f;
                 var vel = _body.linearVelocity;
-                // A non-kinematic body is not driven by FitDriverControls, so horizontal motion
-                // has to come from here — LunarRoadster does exactly this.
+
+                // ---- flight model copied from LunarRoadster 0.2.7 ------------------
+                // forward thrust toward cruise/boost, clamped accel (lines ~385-405)
                 float throttle = 0f, steer = 0f;
                 try { if (!MoonInput.Typing) { throttle = MoonInput.Throttle; steer = MoonInput.Steer; } }
                 catch { }
-                if (Mathf.Abs(steer) > 0.01f)
-                    tr.Rotate(0f, steer * 55f * Time.fixedDeltaTime, 0f);
+                bool boosting = false;
+                try { boosting = MoonInput.Boost.Held && !MoonInput.Typing; } catch { }
 
-                var wantVel = tr.forward * (throttle * (Settings.TargetKmh / 3.6f));
-                var flat = Vector3.Lerp(new Vector3(vel.x, 0f, vel.z), wantVel, 6f * Time.fixedDeltaTime);
-                vel.x = flat.x;
-                vel.z = flat.z;
+                var forward = tr.forward;
+                float along = Vector3.Dot(vel, forward);
+                float cruise = boosting ? 90f : 40f;                       // BoostSpeed / CruiseSpeed
+                float accel = Mathf.Clamp((cruise - along) * 0.9f, -8f, boosting ? 45f : 22f);
+                _body.AddForce(forward * accel, ForceMode.Acceleration);
+
+                // attitude: pitch from throttle, bank from steer, with a level assist
+                float pitchRate = 1.6f, rollRate = 2.4f;                    // PitchRate / RollRate
+                float pitch = -throttle * pitchRate;
+                float roll = -steer * rollRate;
+                var wantSpin = tr.TransformDirection(new Vector3(pitch, 0f, roll));
+                _body.angularVelocity = Vector3.Lerp(_body.angularVelocity, wantSpin, 8f * Time.fixedDeltaTime);
+
+                // ---- the only change from the Roadster: hold the selected height ----
+                vel = _body.linearVelocity;
                 vel.y = Mathf.Clamp((targetY - tr.position.y) * 4f, -3f, 6f);
                 _body.linearVelocity = vel;
-
-                HudHeight = Settings.Altitude; HudAltitude = tr.position.y; HudSurface = ground; HudFlying = _flying;
 
                 if (Time.time >= _nextLog)
                 {
