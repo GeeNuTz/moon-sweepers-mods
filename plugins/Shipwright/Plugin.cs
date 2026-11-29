@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "scooter1";
+        internal const string BuildTag = "scooter-obj";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -1927,7 +1927,7 @@ namespace Shipwright
                 // Normalise: longest horizontal side to the rover's length, centred on
                 // the origin, lowest point on y = 0.
                 var horizontal = Mathf.Max(bounds.size.x, bounds.size.z);
-                var target = 2.6f * Mathf.Max(0.2f, Settings.Footprint);
+                var target = 2.2f * Mathf.Max(0.2f, Settings.Footprint);   // scooter length, not rover length
                 var scale = horizontal > 0.001f ? target / horizontal : 1f;
                 body.transform.localScale = new Vector3(scale, scale, scale);
                 body.transform.localPosition = new Vector3(
