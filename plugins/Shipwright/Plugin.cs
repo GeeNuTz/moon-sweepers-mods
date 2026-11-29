@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "no-drift";
+        internal const string BuildTag = "grounded-start";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -157,7 +157,7 @@ namespace Shipwright
             HoverBob.LogActions();
             VehicleModelPatch.SetupNewVehicle();
             VehicleModelPatch.ReapplyToWorld();
-            _altitude = Config.Bind("Ride", "HoverAltitude", 0.6f,
+            _altitude = Config.Bind("Ride", "HoverAltitude", 0f,
                 "Flight height above the ground, in metres. The scroll wheel changes it in game (0..6).");
             Settings.Altitude = _altitude.Value;
             AltEntry = _altitude;
