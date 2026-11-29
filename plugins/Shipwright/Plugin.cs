@@ -33,7 +33,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "fly8";
+        internal const string BuildTag = "hull1";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -1744,19 +1744,33 @@ namespace Shipwright
             const float WheelZ = 0.10f;
 
             // Hull: low, wide, rounded ends. Wide relative to length keeps it stable.
-            Part(root.transform, "Deck", PrimitiveType.Cube, new Vector3(0f, 0f, 0f), new Vector3(0.62f, 0.09f, 1.35f), dark);
+            Part(root.transform, "Deck", PrimitiveType.Cube, new Vector3(0f, 0.10f, 0f), new Vector3(0.72f, 0.36f, 1.42f), shell);
+            Part(root.transform, "Belly", PrimitiveType.Cube, new Vector3(0f, -0.02f, 0f), new Vector3(0.62f, 0.16f, 1.30f), dark);
+            // cockpit: a canopy the rider sits inside, not a bare plank
+            Part(root.transform, "Canopy", PrimitiveType.Cube, new Vector3(0f, 0.34f, -0.16f), new Vector3(0.52f, 0.30f, 0.86f), glass);
+            Part(root.transform, "CanopyLip", PrimitiveType.Cube, new Vector3(0f, 0.47f, -0.16f), new Vector3(0.56f, 0.05f, 0.92f), metal);
+            // side pods with the lift fans
+            for (int i = 0; i < 2; i++)
+            {
+                var px = i == 0 ? -0.46f : 0.46f;
+                Part(root.transform, "Pod", PrimitiveType.Cylinder, new Vector3(px, 0.06f, 0.05f), new Vector3(0.34f, 0.62f, 0.34f), metal).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                Part(root.transform, "PodRing", PrimitiveType.Cylinder, new Vector3(px, 0.06f, 0.05f), new Vector3(0.40f, 0.05f, 0.40f), cyan).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                var fin = Part(root.transform, "Fin", PrimitiveType.Cube, new Vector3(px * 0.7f, 0.42f, -0.72f), new Vector3(0.05f, 0.42f, 0.34f), shell);
+                fin.transform.localRotation = Quaternion.Euler(-18f, 0f, 0f);
+            }
+            Part(root.transform, "Headlight", PrimitiveType.Cube, new Vector3(0f, 0.22f, 0.72f), new Vector3(0.30f, 0.07f, 0.04f), cyan);
             var nose = Part(root.transform, "DeckNose", PrimitiveType.Cylinder, new Vector3(0f, 0f, 0.68f), new Vector3(0.62f, 0.045f, 0.62f), dark);
             nose.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
             var tail = Part(root.transform, "DeckTail", PrimitiveType.Cylinder, new Vector3(0f, 0f, -0.68f), new Vector3(0.62f, 0.045f, 0.62f), dark);
             tail.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
 
             // Deck surface and side rails.
-            Part(root.transform, "Surface", PrimitiveType.Cube, new Vector3(0f, 0.05f, 0f), new Vector3(0.50f, 0.02f, 1.15f), shell);
+            Part(root.transform, "Surface", PrimitiveType.Cube, new Vector3(0f, 0.29f, 0f), new Vector3(0.50f, 0.02f, 1.15f), shell);
             foreach (var x in new[] { -0.30f, 0.30f })
-                Part(root.transform, "Rail", PrimitiveType.Cube, new Vector3(x, 0.06f, 0f), new Vector3(0.035f, 0.03f, 1.30f), metal);
+                Part(root.transform, "Rail", PrimitiveType.Cube, new Vector3(x, 0.30f, 0f), new Vector3(0.035f, 0.03f, 1.30f), metal);
 
             // Seat: the rider stands here, so it is the anchor.
-            Part(root.transform, "Seat", PrimitiveType.Cube, new Vector3(0f, 0.09f, SeatZ), new Vector3(0.42f, 0.06f, 0.40f), shell);
+            Part(root.transform, "Seat", PrimitiveType.Cube, new Vector3(0f, 0.33f, SeatZ), new Vector3(0.42f, 0.06f, 0.40f), shell);
 
             // Steering column + wheel, one hand-span in front of the seat.
             Part(root.transform, "Column", PrimitiveType.Cube, new Vector3(0f, 0.30f, WheelZ + 0.06f), new Vector3(0.06f, 0.42f, 0.06f), metal);
@@ -1787,10 +1801,10 @@ namespace Shipwright
             // Hover pads: skirt, lit ring, plume.
             foreach (var z in new[] { -0.46f, 0.46f })
             {
-                Part(root.transform, "Skirt", PrimitiveType.Cylinder, new Vector3(0f, -0.10f, z), new Vector3(0.36f, 0.014f, 0.36f), dark);
-                Part(root.transform, "SkirtGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.118f, z), new Vector3(0.28f, 0.005f, 0.28f), cyan);
+                Part(root.transform, "Skirt", PrimitiveType.Cylinder, new Vector3(0f, -0.20f, z), new Vector3(0.36f, 0.014f, 0.36f), dark);
+                Part(root.transform, "SkirtGlow", PrimitiveType.Cylinder, new Vector3(0f, -0.218f, z), new Vector3(0.28f, 0.005f, 0.28f), cyan);
                 // No cylinder plumes: they read as drums. A thin glowing ring only.
-                Part(root.transform, "PadRing", PrimitiveType.Cylinder, new Vector3(0f, -0.128f, z), new Vector3(0.30f, 0.004f, 0.30f), cyan);
+                Part(root.transform, "PadRing", PrimitiveType.Cylinder, new Vector3(0f, -0.228f, z), new Vector3(0.30f, 0.004f, 0.30f), cyan);
             }
 
             // Rear thrusters under the tail.
