@@ -26,7 +26,7 @@ namespace Shipwright
     [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
-        internal const string BuildTag = "rider5";
+        internal const string BuildTag = "rider6";
 
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
 
@@ -1642,7 +1642,10 @@ namespace Shipwright
         // ---------------------------------------------------------------- models
         private static GameObject BuildHoverboard(MoonPrototypeModels m, Transform parent)
         {
-            var fromMesh = BuildFromMesh(parent);
+            // The OBJ is a flat plate with an antenna (bounds 0.78 x 1.10 x 1.84), which reads
+            // as a sliver from behind. The procedural body is the default until the mesh is
+            // replaced; Model/UseObjModel=true still opts into it.
+            var fromMesh = Settings.UseObj ? BuildFromMesh(parent) : null;
             if (fromMesh != null) return fromMesh;
 
             var root = new GameObject("Hovercraft");
