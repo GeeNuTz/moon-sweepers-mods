@@ -26,7 +26,7 @@ namespace Shipwright
     [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
-        internal const string BuildTag = "fly2-noleak";
+        internal const string BuildTag = "fly3-hud";
         internal static bool HudEnabled = true;
 
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -989,6 +989,21 @@ namespace Shipwright
             rt.anchoredPosition = new Vector2(28f, 200f);
             rt.sizeDelta = new Vector2(700f, 32f);
             _hudText = txt;
+            ShipwrightPlugin.L.LogInfo("hud: readout created");
+        }
+
+        /// <summary>Screen readout, called from HoverDriver — the old call site died with the
+        /// FixedUpdate postfix, which is why the HUD never appeared.</summary>
+        internal static void ShowHud(float height, float y, float ground, bool flying)
+        {
+            try
+            {
+                if (!ShipwrightPlugin.HudEnabled) return;
+                EnsureHud();
+                if (_hudText == null) return;
+                _hudText.text = $"HOVERCRAFT   {(flying ? "FLYING" : "parked")}   height {height:F1} m   altitude {y:F1} m   surface {ground:F1} m";
+            }
+            catch (Exception e) { ShipwrightPlugin.L.LogWarning("hud: " + e.Message); }
         }
         private static float _nextHoverProbeLog;
 
@@ -2148,6 +2163,8 @@ namespace Shipwright
                 // vertical PD: hold the height, do not fight the horizontal controller
                 vel.y = Mathf.Clamp((targetY - tr.position.y) * 4f, -3f, 6f);
                 _body.linearVelocity = vel;
+
+                VehicleModelPatch.ShowHud(Settings.Altitude, tr.position.y, ground, _flying);
 
                 if (Time.time >= _nextLog)
                 {
