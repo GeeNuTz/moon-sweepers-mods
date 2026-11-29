@@ -26,12 +26,20 @@ namespace Shipwright
     [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
-        internal const string BuildTag = "fly3-hud";
+        public override bool Unload()
+        {
+            try { _harmony?.UnpatchSelf(); Log.LogInfo("harmony patches removed on unload"); }
+            catch (Exception e) { Log.LogWarning("unpatch: " + e.Message); }
+            return true;
+        }
+
+        internal const string BuildTag = "fly5-drive";
         internal static bool HudEnabled = true;
 
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
 
         internal static ManualLogSource L;
+        internal static Harmony _harmony;
         internal static ConfigEntry<bool> FlyEntry;
         internal static ConfigEntry<bool> HirEntry;
         internal static ConfigEntry<float> AltEntry;
@@ -132,7 +140,8 @@ namespace Shipwright
 
             try
             {
-                var harmony = new Harmony(PluginGuid);
+                _harmony = new Harmony(PluginGuid);
+                var harmony = _harmony;
                 var offerFor = AccessTools.Method(typeof(MoonWorld), "GarageOfferFor");
                 if (offerFor != null)
                 {
@@ -2160,7 +2169,18 @@ namespace Shipwright
 
                 var targetY = ground + Settings.Altitude + 0.05f;
                 var vel = _body.linearVelocity;
-                // vertical PD: hold the height, do not fight the horizontal controller
+                // A non-kinematic body is not driven by FitDriverControls, so horizontal motion
+                // has to come from here — LunarRoadster does exactly this.
+                float throttle = 0f, steer = 0f;
+                try { if (!MoonInput.Typing) { throttle = MoonInput.Throttle; steer = MoonInput.Steer; } }
+                catch { }
+                if (Mathf.Abs(steer) > 0.01f)
+                    tr.Rotate(0f, steer * 55f * Time.fixedDeltaTime, 0f);
+
+                var wantVel = tr.forward * (throttle * (Settings.TargetKmh / 3.6f));
+                var flat = Vector3.Lerp(new Vector3(vel.x, 0f, vel.z), wantVel, 6f * Time.fixedDeltaTime);
+                vel.x = flat.x;
+                vel.z = flat.z;
                 vel.y = Mathf.Clamp((targetY - tr.position.y) * 4f, -3f, 6f);
                 _body.linearVelocity = vel;
 
