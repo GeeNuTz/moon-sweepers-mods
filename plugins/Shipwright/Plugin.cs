@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "no-fight";
+        internal const string BuildTag = "ground-fallback";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -997,6 +997,7 @@ namespace Shipwright
         /// pushed the hull into terrain. Returns false to skip the original.
         /// </summary>
         private static float _latestGroundY = float.NegativeInfinity;
+        private static float _lastGround = float.NegativeInfinity;
         private static GameObject _hudGo;
         private static UnityEngine.UI.Text _hudText;
 
@@ -1076,7 +1077,15 @@ namespace Shipwright
                 }
                 _latestGroundY = ground;
 
-                if (float.IsNegativeInfinity(ground)) return;
+                // No hit means the ray started inside geometry or nothing is below: keep the
+                // last known surface instead of silently doing nothing (that is why no
+                // `fly:` line ever appeared and the craft never lifted).
+                if (float.IsNegativeInfinity(ground))
+                {
+                    if (float.IsNegativeInfinity(_lastGround)) return;
+                    ground = _lastGround;
+                }
+                _lastGround = ground;
                 var target = ground + Mathf.Max(0f, Settings.Altitude) + 0.05f;
                 var y = Mathf.MoveTowards(tr.position.y, target, 12f * Time.fixedDeltaTime);
 
@@ -2348,7 +2357,15 @@ namespace Shipwright
                     if (col.transform.IsChildOf(tr)) continue;
                     if (hits[i].point.y > ground) ground = hits[i].point.y;
                 }
-                if (float.IsNegativeInfinity(ground)) return;
+                // No hit means the ray started inside geometry or nothing is below: keep the
+                // last known surface instead of silently doing nothing (that is why no
+                // `fly:` line ever appeared and the craft never lifted).
+                if (float.IsNegativeInfinity(ground))
+                {
+                    if (float.IsNegativeInfinity(_lastGround)) return;
+                    ground = _lastGround;
+                }
+                _lastGround = ground;
 
                 var targetY = ground + Settings.Altitude + 0.05f;
                 var vel = _body.linearVelocity;
