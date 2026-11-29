@@ -2149,6 +2149,7 @@ namespace Shipwright
     public sealed class HoverDriver : MonoBehaviour
     {
         internal static bool Exists;
+        private float _lastGround = float.NegativeInfinity;
         internal static float HudHeight, HudAltitude, HudSurface;
         internal static bool HudFlying;
 
