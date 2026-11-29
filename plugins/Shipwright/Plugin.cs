@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "roadster-air";
+        internal const string BuildTag = "takeoff2";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -2142,6 +2142,9 @@ namespace Shipwright
         public void OnDestroy() { Exists = false; }
 
         private MoonWalker _walker;
+        private Vector3 _lastPos;
+        private float _lastPosAt;
+        private float _groundSpeed;
         private float _nextWalker;
         private float _nextLog;
         private bool _flying;
@@ -2149,6 +2152,19 @@ namespace Shipwright
 
         public void Update()
         {
+            try
+            {
+                var craft = Craft();
+                if (craft != null)
+                {
+                    var now = Time.unscaledTime;
+                    if (_lastPosAt > 0f && now > _lastPosAt)
+                        _groundSpeed = Vector3.Distance(craft.transform.position, _lastPos) / (now - _lastPosAt);
+                    _lastPos = craft.transform.position;
+                    _lastPosAt = now;
+                }
+            }
+            catch { }
             try
             {
                 var scroll = UnityEngine.InputSystem.Mouse.current != null
@@ -2169,7 +2185,8 @@ namespace Shipwright
                     {
                         var v = Craft();
                         var rb = v != null ? v.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>() : null;
-                        var speed = rb != null ? rb.linearVelocity.magnitude : 0f;
+                        var rbSpeed = rb != null ? rb.linearVelocity.magnitude : 0f;
+                        var speed = Mathf.Max(rbSpeed, _groundSpeed);   // kinematic bodies report 0
                         if (speed >= 10f)                                  // TakeoffSpeed
                         {
                             Settings.Altitude = 2.5f;
@@ -2183,7 +2200,7 @@ namespace Shipwright
                         }
                         else
                         {
-                            ShipwrightPlugin.L.LogInfo($"takeoff refused: {speed:F1} m/s < 10");
+                            ShipwrightPlugin.L.LogInfo($"takeoff refused: rb={rbSpeed:F1} measured={_groundSpeed:F1} m/s < 10");
                         }
                     }
                 }
