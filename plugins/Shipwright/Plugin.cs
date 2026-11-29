@@ -1514,7 +1514,10 @@ namespace Shipwright
                 // vehicle forced non-uniform x/z stretch, which is what threw the
                 // proportions and the balance off.
                 float rider = RiderHeight();
-                float scale = Mathf.Clamp(rider / 1.30f, 0.70f, 1.30f) * Settings.Footprint;
+                // Fixed physical size, not rider-relative: the deck primitive is 1.35 m long,
+                // so this lands the craft at ~2.6 m — the rover is 2.8 m and the rider is 1.08 m.
+                // Rider-relative scaling made it a 1.1 m toy that looked undrivable.
+                float scale = (2.60f / 1.35f) * Mathf.Max(0.2f, Settings.Footprint);
                 if (vanillaSize.z > 0.5f) scale = Mathf.Min(scale, vanillaSize.z * 0.42f / 1.55f);
                 t.localScale = new Vector3(scale, scale, scale);
 
