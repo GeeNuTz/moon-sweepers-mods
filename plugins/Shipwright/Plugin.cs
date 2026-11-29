@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "takeoff2";
+        internal const string BuildTag = "takeoff-always";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -2187,7 +2187,7 @@ namespace Shipwright
                         var rb = v != null ? v.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>() : null;
                         var rbSpeed = rb != null ? rb.linearVelocity.magnitude : 0f;
                         var speed = Mathf.Max(rbSpeed, _groundSpeed);   // kinematic bodies report 0
-                        if (speed >= 10f)                                  // TakeoffSpeed
+                        if (true)   // no speed gate: a hover craft lifts from standstill
                         {
                             Settings.Altitude = 2.5f;
                             rb.isKinematic = false;
@@ -2196,7 +2196,7 @@ namespace Shipwright
                             rb.rotation = Quaternion.Euler(-14f, rb.rotation.eulerAngles.y, 0f);   // TakeoffPitch
                             rb.angularVelocity = Vector3.zero;
                             rb.linearVelocity += Vector3.up * 11f;                                  // TakeoffJump
-                            ShipwrightPlugin.L.LogInfo($"takeoff at {speed:F1} m/s");
+                            ShipwrightPlugin.L.LogInfo($"takeoff at {speed:F1} m/s (measured {_groundSpeed:F1})");
                         }
                         else
                         {
