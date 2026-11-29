@@ -33,7 +33,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "fly7-hud3";
+        internal const string BuildTag = "fly8";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -2110,6 +2110,15 @@ namespace Shipwright
                     ? UnityEngine.InputSystem.Mouse.current.scroll.ReadValue().y : 0f;
                 if (Mathf.Abs(scroll) > 0.01f)
                     Settings.Altitude = Mathf.Clamp(Settings.Altitude + Mathf.Sign(scroll) * 0.25f, 0f, 6f);
+
+                // Jump toggles takeoff/landing: a keyboard path that does not depend on the wheel.
+                bool jump = false;
+                try { jump = MoonInput.Jump.Pressed && !MoonInput.Typing; } catch { }
+                if (jump)
+                {
+                    Settings.Altitude = Settings.Altitude > 0.05f ? 0f : 2.5f;
+                    ShipwrightPlugin.L.LogInfo($"jump toggle: height set to {Settings.Altitude:F1}");
+                }
             }
             catch { }
         }
@@ -2126,7 +2135,8 @@ namespace Shipwright
                     ShipwrightPlugin.HudStyle.fontSize = 16;
                     ShipwrightPlugin.HudStyle.normal.textColor = new Color(0.35f, 1f, 0.95f, 1f);
                 }
-                var rect = new Rect(24f, 84f, 420f, 26f);
+                if (!HudFlying && HudAltitude <= 0.01f) return;
+                var rect = new Rect(24f, Screen.height * 0.45f, 460f, 26f);
                 GUI.Box(new Rect(rect.x - 6f, rect.y - 4f, rect.width + 12f, rect.height + 8f), GUIContent.none);
                 var text = $"{(HudFlying ? "FLYING" : "parked")}   height {HudHeight:F1} m   altitude {HudAltitude:F1} m   surface {HudSurface:F1} m";
                 GUI.Label(rect, text, ShipwrightPlugin.HudStyle);
@@ -2211,7 +2221,7 @@ namespace Shipwright
                 if (Time.time >= _nextLog)
                 {
                     _nextLog = Time.time + 5f;
-                    ShipwrightPlugin.L.LogInfo($"fly: ground={ground:F2} y={tr.position.y:F2} target={targetY:F2} set={Settings.Altitude:F2} vy={vel.y:F2}");
+                    ShipwrightPlugin.L.LogInfo($"fly: ground={ground:F2} y={tr.position.y:F2} target={targetY:F2} set={Settings.Altitude:F2} vy={vel.y:F2} vh=({vel.x:F1},{vel.z:F1})");
                 }
             }
             catch (Exception e)
