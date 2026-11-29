@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "roadster-flight";
+        internal const string BuildTag = "jets1";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -2166,6 +2166,66 @@ namespace Shipwright
                 }
             }
             catch { }
+        }
+
+        private static Transform _jetA, _jetB;
+        private static Light _jetGlow;
+
+        /// <summary>LunarRoadster's jet look: cones that stretch with speed, 3.2x on boost,
+        /// flickering with Perlin noise, plus a point light.</summary>
+        private static void Jets(Transform craft, float k, bool boost)
+        {
+            try
+            {
+                if (_jetA == null || _jetA.parent == null)
+                {
+                    _jetA = FindDeep(craft, "ExhaustA");
+                    _jetB = FindDeep(craft, "ExhaustB");
+                    if (_jetA != null && _jetGlow == null)
+                    {
+                        var go = new GameObject("JetGlow");
+                        go.transform.SetParent(_jetA.parent, false);
+                        _jetGlow = go.AddComponent(Il2CppType.Of<Light>()).TryCast<Light>();
+                        if (_jetGlow != null)
+                        {
+                            _jetGlow.type = LightType.Point;
+                            _jetGlow.color = new Color(0.35f, 0.9f, 1f);
+                            _jetGlow.range = 10f;
+                        }
+                    }
+                }
+                if (_jetA == null) return;
+                var on = k >= 0.05f;
+                if (_jetA.gameObject != null) _jetA.gameObject.SetActive(on);
+                if (_jetB != null && _jetB.gameObject != null) _jetB.gameObject.SetActive(on);
+                if (_jetGlow != null) _jetGlow.enabled = on;
+                if (!on) return;
+
+                var flicker = 0.85f + 0.3f * Mathf.PerlinNoise(Time.time * 22f, 0.3f);
+                var len = (boost ? 3.2f : 1.4f) * k * flicker;
+                for (int i = 0; i < 2; i++)
+                {
+                    var j = i == 0 ? _jetA : _jetB;
+                    if (j == null) continue;
+                    j.localScale = new Vector3(0.22f, len, 0.22f);
+                    j.localRotation = Quaternion.FromToRotation(Vector3.down, Vector3.back);
+                }
+            }
+            catch { }
+        }
+
+        private static Transform FindDeep(Transform root, string name)
+        {
+            if (root == null) return null;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                var c = root.GetChild(i);
+                if (c == null) continue;
+                if (c.name == name) return c;
+                var found = FindDeep(c, name);
+                if (found != null) return found;
+            }
+            return null;
         }
 
         public void OnGUI()
