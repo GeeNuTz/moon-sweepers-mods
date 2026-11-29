@@ -26,7 +26,7 @@ namespace Shipwright
     [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
-        internal const string BuildTag = "hover-vsg";
+        internal const string BuildTag = "fly1";
         internal static bool HudEnabled = true;
 
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -2060,7 +2060,8 @@ namespace Shipwright
         private MoonWalker _walker;
         private float _nextWalker;
         private float _nextLog;
-        private float _bob;
+        private bool _flying;
+        private Rigidbody _body;
 
         public void Update()
         {
@@ -2074,23 +2075,52 @@ namespace Shipwright
             catch { }
         }
 
-        public void LateUpdate()
+        private MoonPrototypeVehicle Craft()
+        {
+            if (Time.unscaledTime >= _nextWalker || _walker == null)
+            {
+                _nextWalker = Time.unscaledTime + 1f;
+                _walker = UnityEngine.Object.FindFirstObjectByType<MoonWalker>();
+            }
+            return _walker != null ? _walker.mountedVehicle : null;
+        }
+
+        // LunarRoadster 0.2.7 does it this way: flight is forces on a non-kinematic body.
+        // Moving a kinematic transform every frame is what made the craft stick in terrain.
+        private void FixedUpdate()
         {
             try
             {
-                if (Time.unscaledTime >= _nextWalker || _walker == null)
+                var v = Craft();
+                if (v == null) { _flying = false; _body = null; return; }
+
+                _body = v.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                if (_body == null) return;
+
+                var want = Settings.Altitude > 0.05f;
+                if (want && !_flying)
                 {
-                    _nextWalker = Time.unscaledTime + 1f;
-                    _walker = UnityEngine.Object.FindFirstObjectByType<MoonWalker>();
+                    _body.isKinematic = false;
+                    _body.useGravity = false;
+                    _body.constraints = RigidbodyConstraints.None;
+                    _body.angularVelocity = Vector3.zero;
+                    _flying = true;
+                    ShipwrightPlugin.L.LogInfo("takeoff: non-kinematic, gravity off");
                 }
-                if (_walker == null) return;
-                var v = _walker.mountedVehicle;
-                if (v == null) return;
+                else if (!want && _flying)
+                {
+                    _body.isKinematic = true;
+                    _body.useGravity = true;
+                    _flying = false;
+                    ShipwrightPlugin.L.LogInfo("landed: handing control back to the game");
+                    return;
+                }
+                if (!_flying) return;
 
                 var tr = v.transform;
                 var origin = tr.position + Vector3.up * 2f;
                 float ground = float.NegativeInfinity;
-                var hits = Physics.RaycastAll(origin, Vector3.down, 120f, ~0, QueryTriggerInteraction.Ignore);
+                var hits = Physics.RaycastAll(origin, Vector3.down, 150f, ~0, QueryTriggerInteraction.Ignore);
                 for (int i = 0; i < hits.Length; i++)
                 {
                     var col = hits[i].collider;
@@ -2100,26 +2130,21 @@ namespace Shipwright
                 }
                 if (float.IsNegativeInfinity(ground)) return;
 
-                _bob += Time.deltaTime * 1.6f;
-                var bob = Settings.Bob ? Mathf.Sin(_bob) * 0.02f : 0f;
-                var target = ground + Mathf.Max(0f, Settings.Altitude) + 0.05f + bob;
-                var y = Mathf.MoveTowards(tr.position.y, target, 14f * Time.deltaTime);
-                var p = tr.position;
-                p.y = y;
-                tr.position = p;
-
-                var rb = v.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
-                if (rb != null && !rb.isKinematic) { var rp = rb.position; rp.y = y; rb.position = rp; }
+                var targetY = ground + Settings.Altitude + 0.05f;
+                var vel = _body.linearVelocity;
+                // vertical PD: hold the height, do not fight the horizontal controller
+                vel.y = Mathf.Clamp((targetY - tr.position.y) * 4f, -3f, 6f);
+                _body.linearVelocity = vel;
 
                 if (Time.time >= _nextLog)
                 {
                     _nextLog = Time.time + 5f;
-                    ShipwrightPlugin.L.LogInfo($"hover(vsg): ground={ground:F2} y={y:F2} target={target:F2} set={Settings.Altitude:F2}");
+                    ShipwrightPlugin.L.LogInfo($"fly: ground={ground:F2} y={tr.position.y:F2} target={targetY:F2} set={Settings.Altitude:F2} vy={vel.y:F2}");
                 }
             }
             catch (Exception e)
             {
-                if (Time.time >= _nextLog) { _nextLog = Time.time + 5f; ShipwrightPlugin.L.LogInfo("hover(vsg) error: " + e.Message); }
+                if (Time.time >= _nextLog) { _nextLog = Time.time + 5f; ShipwrightPlugin.L.LogError("fly error: " + e); }
             }
         }
     }
