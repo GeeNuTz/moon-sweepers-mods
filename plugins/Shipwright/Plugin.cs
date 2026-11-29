@@ -26,7 +26,7 @@ namespace Shipwright
     [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
-        internal const string BuildTag = "hud1";
+        internal const string BuildTag = "hover-vsg";
         internal static bool HudEnabled = true;
 
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -160,10 +160,10 @@ namespace Shipwright
                 var fixedUpdate = AccessTools.Method(typeof(MoonPrototypeVehicle), "FixedUpdate");
                 if (fixedUpdate != null)
                 {
-                    harmony.Patch(fixedUpdate,
-                        prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.FixedUpdatePrefix))),
-                        postfix: new HarmonyMethod(AccessTools.Method(typeof(VehicleModelPatch), nameof(VehicleModelPatch.FixedUpdatePostfix))));
-                    Log.LogInfo("patched MoonPrototypeVehicle.FixedUpdate (flight takes over when Fly is on)");
+                    // Hover runs from HoverDriver (a real MonoBehaviour, attached the same way
+                    // VehicleSweepGuide does it) instead of patching the game's FixedUpdate.
+                    AddComponent<HoverDriver>();
+                    Log.LogInfo("hover driver attached (MoonWalker.mountedVehicle + LateUpdate)");
                 }
                 else Log.LogWarning("MoonPrototypeVehicle.FixedUpdate not found");
 
@@ -2035,6 +2035,82 @@ namespace Shipwright
                 return boxed.Unbox<UnityEngine.Vector2>();
             }
             catch { return UnityEngine.Vector2.zero; }
+        }
+    }
+
+    /// <summary>
+    /// Hover, driven the way VehicleSweepGuide 1.0.2 does it: a BepInEx-attached MonoBehaviour
+    /// that reads <c>MoonWalker.mountedVehicle</c> each frame and moves the craft in LateUpdate,
+    /// after the game has written its transform. No Harmony patch on FixedUpdate.
+    /// </summary>
+    public sealed class HoverDriver : MonoBehaviour
+    {
+        public HoverDriver(IntPtr ptr) : base(ptr) { }
+
+        private MoonWalker _walker;
+        private float _nextWalker;
+        private float _nextLog;
+        private float _bob;
+
+        public void Update()
+        {
+            try
+            {
+                var scroll = UnityEngine.InputSystem.Mouse.current != null
+                    ? UnityEngine.InputSystem.Mouse.current.scroll.ReadValue().y : 0f;
+                if (Mathf.Abs(scroll) > 0.01f)
+                    Settings.Altitude = Mathf.Clamp(Settings.Altitude + Mathf.Sign(scroll) * 0.25f, 0f, 6f);
+            }
+            catch { }
+        }
+
+        public void LateUpdate()
+        {
+            try
+            {
+                if (Time.unscaledTime >= _nextWalker || _walker == null)
+                {
+                    _nextWalker = Time.unscaledTime + 1f;
+                    _walker = UnityEngine.Object.FindFirstObjectByType<MoonWalker>();
+                }
+                if (_walker == null) return;
+                var v = _walker.mountedVehicle;
+                if (v == null) return;
+
+                var tr = v.transform;
+                var origin = tr.position + Vector3.up * 2f;
+                float ground = float.NegativeInfinity;
+                var hits = Physics.RaycastAll(origin, Vector3.down, 120f, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    var col = hits[i].collider;
+                    if (col == null || col.transform == null) continue;
+                    if (col.transform.IsChildOf(tr)) continue;
+                    if (hits[i].point.y > ground) ground = hits[i].point.y;
+                }
+                if (float.IsNegativeInfinity(ground)) return;
+
+                _bob += Time.deltaTime * 1.6f;
+                var bob = Settings.Bob ? Mathf.Sin(_bob) * 0.02f : 0f;
+                var target = ground + Mathf.Max(0f, Settings.Altitude) + 0.05f + bob;
+                var y = Mathf.MoveTowards(tr.position.y, target, 14f * Time.deltaTime);
+                var p = tr.position;
+                p.y = y;
+                tr.position = p;
+
+                var rb = v.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>();
+                if (rb != null && !rb.isKinematic) { var rp = rb.position; rp.y = y; rb.position = rp; }
+
+                if (Time.time >= _nextLog)
+                {
+                    _nextLog = Time.time + 5f;
+                    ShipwrightPlugin.L.LogInfo($"hover(vsg): ground={ground:F2} y={y:F2} target={target:F2} set={Settings.Altitude:F2}");
+                }
+            }
+            catch (Exception e)
+            {
+                if (Time.time >= _nextLog) { _nextLog = Time.time + 5f; ShipwrightPlugin.L.LogInfo("hover(vsg) error: " + e.Message); }
+            }
         }
     }
 }
