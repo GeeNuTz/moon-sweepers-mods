@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "grounded-start";
+        internal const string BuildTag = "jump-latch";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -2150,6 +2150,7 @@ namespace Shipwright
     {
         internal static bool Exists;
         private float _lastGround = float.NegativeInfinity;
+        private bool _jumpLatch;
         internal static float HudHeight, HudAltitude, HudSurface;
         internal static bool HudFlying;
 
@@ -2191,7 +2192,12 @@ namespace Shipwright
                 // Jump toggles takeoff/landing: a keyboard path that does not depend on the wheel.
                 bool jump = false;
                 try { jump = MoonInput.Jump.Pressed && !MoonInput.Typing; } catch { }
-                if (jump)
+                // Jump reads as pressed for more than one frame, so the toggle fired every
+                // frame: takeoff -> land -> takeoff, which looked like "it never lifts".
+                if (!jump) _jumpLatch = false;
+                if (jump && !_jumpLatch)
+                {
+                    _jumpLatch = true;
                 {
                     if (Settings.Altitude > 0.05f)
                     {
@@ -2219,6 +2225,7 @@ namespace Shipwright
                             ShipwrightPlugin.L.LogInfo($"takeoff refused: rb={rbSpeed:F1} measured={_groundSpeed:F1} m/s < 10");
                         }
                     }
+                }
                 }
             }
             catch { }
