@@ -69,6 +69,25 @@ docs/NOTES-vehicles.md  reverse-engineered map of the vehicle system
 - Shipwright changes a *model*, not stats. Vehicle upgrades, prices and handling are untouched.
 - Do not run two mods that replace the same vehicle kind's model at once.
 
+## Credits & thanks
+
+Runtime dependencies, none of them redistributed here:
+
+- [BepInEx 6 (IL2CPP)](https://github.com/BepInEx/BepInEx) — plugin loader (LGPL-2.1)
+- [HarmonyX](https://github.com/BepInEx/HarmonyX) — method patching (MIT)
+- [Il2CppInterop](https://github.com/BepInEx/Il2CppInterop) — managed bindings for IL2CPP (LGPL-2.1)
+- **MoonSweepers ModEngine** ([Nexus mod 9](https://www.nexusmods.com/moonsweepers/mods/9)) — generates
+  the interop assemblies at runtime; without it stock BepInEx cannot read this game's metadata
+
+References and thanks:
+
+- **Moon Sweepers** by DragDropGames — the game and its API.
+- **Moon Sweepers Expansion** (Nexus mod 170) — read as a reference for how vehicles, garage offers
+  and model hooks are wired, and for its public notes to mod authors. No code from it is copied.
+- Thanks to the BepInEx team for keeping IL2CPP modding alive, to the ModEngine author for solving
+  the metadata-version problem this game has, and to the Moon Sweepers modding community for the
+  notes that made the vehicle system legible.
+
 ## License
 
 MIT — see [LICENSE](LICENSE). Third-party components and references: [CREDITS.md](CREDITS.md).
