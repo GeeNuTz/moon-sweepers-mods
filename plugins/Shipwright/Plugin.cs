@@ -33,7 +33,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "fly6-hud2";
+        internal const string BuildTag = "fly7-hud3";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -174,15 +174,6 @@ namespace Shipwright
                     // VehicleSweepGuide does it) instead of patching the game's FixedUpdate.
                     try
                     {
-                        if (HudStyle == null)
-                        {
-                            HudStyle = new GUIStyle();
-                            HudStyle.fontSize = 16;
-                            HudStyle.normal.textColor = new Color(0.35f, 1f, 0.95f, 1f);
-                            var f = GUI.skin != null ? GUI.skin.font : null;
-                            if (f != null) HudStyle.font = f;
-                            Log.LogInfo("hud: imgui style ready");
-                        }
                         if (!HoverDriver.Exists) AddComponent<HoverDriver>();
                         Log.LogInfo("hover driver attached (MoonWalker.mountedVehicle + LateUpdate)");
                     }
@@ -2127,7 +2118,14 @@ namespace Shipwright
         {
             try
             {
-                if (!ShipwrightPlugin.HudEnabled || ShipwrightPlugin.HudStyle == null) return;
+                if (!ShipwrightPlugin.HudEnabled) return;
+                if (ShipwrightPlugin.HudStyle == null)
+                {
+                    // safe here: this is the only place Unity allows GUI access
+                    ShipwrightPlugin.HudStyle = new GUIStyle(GUI.skin.label);
+                    ShipwrightPlugin.HudStyle.fontSize = 16;
+                    ShipwrightPlugin.HudStyle.normal.textColor = new Color(0.35f, 1f, 0.95f, 1f);
+                }
                 var rect = new Rect(24f, 84f, 420f, 26f);
                 GUI.Box(new Rect(rect.x - 6f, rect.y - 4f, rect.width + 12f, rect.height + 8f), GUIContent.none);
                 var text = $"{(HudFlying ? "FLYING" : "parked")}   height {HudHeight:F1} m   altitude {HudAltitude:F1} m   surface {HudSurface:F1} m";
