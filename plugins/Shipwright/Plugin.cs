@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "takeoff-always";
+        internal const string BuildTag = "scooter1";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -121,11 +121,11 @@ namespace Shipwright
             Settings.SpeedMultiplier = _speed.Value;
             Settings.NoClean = _noClean.Value;
             CleanEntry = _noClean;
-            _name = Config.Bind("Ride", "VehicleName", "Hovercraft", "Catalogue name shown in the garage and on pad.");
+            _name = Config.Bind("Ride", "VehicleName", "Hover Scooter", "Catalogue name shown in the garage and on pad.");
             // One-time rename: the old display name is replaced wherever it was saved.
-            if (_name.Value == "Hover Scooter" || _name.Value == "Hovercraft ")
+            if (_name.Value == "Hovercraft" || _name.Value == "Hovercraft ")
             {
-                _name.Value = "Hovercraft";
+                _name.Value = "Hover Scooter";
                 Config.Save();
                 Log.LogInfo("renamed vehicle to 'Hovercraft'");
             }
@@ -719,7 +719,7 @@ namespace Shipwright
                 var it = arr[idx];
                 if (src == null || it == null) { ShipwrightPlugin.L.LogWarning("catalogue item missing"); return; }
 
-                it.name = string.IsNullOrWhiteSpace(Settings.VehicleName) ? "Hovercraft" : Settings.VehicleName;
+                it.name = string.IsNullOrWhiteSpace(Settings.VehicleName) ? "Hover Scooter" : Settings.VehicleName;
                 it.hint = "A single-seat hovercraft: no brushes, no hopper. It only flies.";
                 it.work = src.work;
                 it.width = src.width;
