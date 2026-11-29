@@ -26,6 +26,37 @@ namespace Shipwright
     [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
+        /// <summary>
+        /// Writes method name + native pointer for one type, so the exact function can be
+        /// disassembled from GameAssembly.dll — the metadata (v108) is unreadable by every
+        /// public dumper, but the runtime still knows where each method lives.
+        /// </summary>
+        internal static void DumpMethods<T>(string label)
+        {
+            try
+            {
+                var klass = Il2CppClassPointerStore<T>.NativeClassPtr;
+                // fully qualified: this file has no System.IO using
+                var iter = IntPtr.Zero;
+                var dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(ShipwrightPlugin).Assembly.Location) ?? ".", "api");
+                System.IO.Directory.CreateDirectory(dir);
+                var file = System.IO.Path.Combine(dir, label + ".txt");
+                using var w = new System.IO.StreamWriter(file);
+                int n = 0;
+                while (true)
+                {
+                    var mi = IL2CPP.il2cpp_class_get_methods(klass, ref iter);
+                    if (mi == IntPtr.Zero) break;
+                    var name = System.Runtime.InteropServices.Marshal.PtrToStringAnsi(IL2CPP.il2cpp_method_get_name(mi)) ?? "?";
+                    var ptr = System.Runtime.InteropServices.Marshal.ReadIntPtr(mi);
+                    w.WriteLine($"{ptr.ToInt64():X16} {name}");
+                    n++;
+                }
+                L.LogInfo($"dump: {n} methods of {label} -> {file}");
+            }
+            catch (Exception e) { L.LogWarning($"dump {label} failed: {e.Message}"); }
+        }
+
         public override bool Unload()
         {
             try { _harmony?.UnpatchSelf(); Log.LogInfo("harmony patches removed on unload"); }
@@ -33,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "hull1";
+        internal const string BuildTag = "dump1";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
