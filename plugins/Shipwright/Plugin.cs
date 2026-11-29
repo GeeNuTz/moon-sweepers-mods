@@ -64,7 +64,7 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "jets1";
+        internal const string BuildTag = "roadster-air";
         internal static bool HudEnabled = true;
         internal static GUIStyle HudStyle;
 
@@ -2161,8 +2161,31 @@ namespace Shipwright
                 try { jump = MoonInput.Jump.Pressed && !MoonInput.Typing; } catch { }
                 if (jump)
                 {
-                    Settings.Altitude = Settings.Altitude > 0.05f ? 0f : 2.5f;
-                    ShipwrightPlugin.L.LogInfo($"jump toggle: height set to {Settings.Altitude:F1}");
+                    if (Settings.Altitude > 0.05f)
+                    {
+                        Settings.Altitude = 0f;                       // cut the engines
+                    }
+                    else
+                    {
+                        var v = Craft();
+                        var rb = v != null ? v.GetComponent(Il2CppType.Of<Rigidbody>()).TryCast<Rigidbody>() : null;
+                        var speed = rb != null ? rb.linearVelocity.magnitude : 0f;
+                        if (speed >= 10f)                                  // TakeoffSpeed
+                        {
+                            Settings.Altitude = 2.5f;
+                            rb.isKinematic = false;
+                            rb.useGravity = false;
+                            rb.constraints = RigidbodyConstraints.None;
+                            rb.rotation = Quaternion.Euler(-14f, rb.rotation.eulerAngles.y, 0f);   // TakeoffPitch
+                            rb.angularVelocity = Vector3.zero;
+                            rb.linearVelocity += Vector3.up * 11f;                                  // TakeoffJump
+                            ShipwrightPlugin.L.LogInfo($"takeoff at {speed:F1} m/s");
+                        }
+                        else
+                        {
+                            ShipwrightPlugin.L.LogInfo($"takeoff refused: {speed:F1} m/s < 10");
+                        }
+                    }
                 }
             }
             catch { }
