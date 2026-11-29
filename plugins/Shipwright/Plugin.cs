@@ -26,7 +26,7 @@ namespace Shipwright
     [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
-        internal const string BuildTag = "fly1";
+        internal const string BuildTag = "fly2-noleak";
         internal static bool HudEnabled = true;
 
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
@@ -164,7 +164,7 @@ namespace Shipwright
                     // VehicleSweepGuide does it) instead of patching the game's FixedUpdate.
                     try
                     {
-                        AddComponent<HoverDriver>();
+                        if (!HoverDriver.Exists) AddComponent<HoverDriver>();
                         Log.LogInfo("hover driver attached (MoonWalker.mountedVehicle + LateUpdate)");
                     }
                     catch (Exception ex)
@@ -1825,6 +1825,15 @@ namespace Shipwright
                     { "glass", new Color(0.55f, 0.85f, 0.95f) },
                 };
 
+                // Hot reloads rebuilt this body over and over; each copy leaked its meshes and
+                // materials until the game process reached 24 GB and the kernel killed it.
+                for (int i = parent.childCount - 1; i >= 0; i--)
+                {
+                    var old = parent.GetChild(i);
+                    if (old != null && old.name != null && old.name.StartsWith("Hovercraft"))
+                        UnityEngine.Object.Destroy(old.gameObject);
+                }
+
                 var root = new GameObject("Hovercraft");
                 root.transform.SetParent(parent, false);
                 var body = new GameObject("Body");
@@ -2055,7 +2064,11 @@ namespace Shipwright
     /// </summary>
     public sealed class HoverDriver : MonoBehaviour
     {
-        public HoverDriver(IntPtr ptr) : base(ptr) { }
+        internal static bool Exists;
+
+        public HoverDriver(IntPtr ptr) : base(ptr) { Exists = true; }
+
+        public void OnDestroy() { Exists = false; }
 
         private MoonWalker _walker;
         private float _nextWalker;
