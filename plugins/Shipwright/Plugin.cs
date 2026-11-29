@@ -33,8 +33,9 @@ namespace Shipwright
             return true;
         }
 
-        internal const string BuildTag = "fly5-drive";
+        internal const string BuildTag = "fly6-hud2";
         internal static bool HudEnabled = true;
+        internal static GUIStyle HudStyle;
 
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
 
@@ -173,6 +174,15 @@ namespace Shipwright
                     // VehicleSweepGuide does it) instead of patching the game's FixedUpdate.
                     try
                     {
+                        if (HudStyle == null)
+                        {
+                            HudStyle = new GUIStyle();
+                            HudStyle.fontSize = 16;
+                            HudStyle.normal.textColor = new Color(0.35f, 1f, 0.95f, 1f);
+                            var f = GUI.skin != null ? GUI.skin.font : null;
+                            if (f != null) HudStyle.font = f;
+                            Log.LogInfo("hud: imgui style ready");
+                        }
                         if (!HoverDriver.Exists) AddComponent<HoverDriver>();
                         Log.LogInfo("hover driver attached (MoonWalker.mountedVehicle + LateUpdate)");
                     }
@@ -998,7 +1008,6 @@ namespace Shipwright
             rt.anchoredPosition = new Vector2(28f, 200f);
             rt.sizeDelta = new Vector2(700f, 32f);
             _hudText = txt;
-            ShipwrightPlugin.L.LogInfo("hud: readout created");
         }
 
         /// <summary>Screen readout, called from HoverDriver — the old call site died with the
@@ -2089,6 +2098,8 @@ namespace Shipwright
     public sealed class HoverDriver : MonoBehaviour
     {
         internal static bool Exists;
+        internal static float HudHeight, HudAltitude, HudSurface;
+        internal static bool HudFlying;
 
         public HoverDriver(IntPtr ptr) : base(ptr) { Exists = true; }
 
@@ -2108,6 +2119,19 @@ namespace Shipwright
                     ? UnityEngine.InputSystem.Mouse.current.scroll.ReadValue().y : 0f;
                 if (Mathf.Abs(scroll) > 0.01f)
                     Settings.Altitude = Mathf.Clamp(Settings.Altitude + Mathf.Sign(scroll) * 0.25f, 0f, 6f);
+            }
+            catch { }
+        }
+
+        public void OnGUI()
+        {
+            try
+            {
+                if (!ShipwrightPlugin.HudEnabled || ShipwrightPlugin.HudStyle == null) return;
+                var rect = new Rect(24f, 84f, 420f, 26f);
+                GUI.Box(new Rect(rect.x - 6f, rect.y - 4f, rect.width + 12f, rect.height + 8f), GUIContent.none);
+                var text = $"{(HudFlying ? "FLYING" : "parked")}   height {HudHeight:F1} m   altitude {HudAltitude:F1} m   surface {HudSurface:F1} m";
+                GUI.Label(rect, text, ShipwrightPlugin.HudStyle);
             }
             catch { }
         }
@@ -2184,7 +2208,7 @@ namespace Shipwright
                 vel.y = Mathf.Clamp((targetY - tr.position.y) * 4f, -3f, 6f);
                 _body.linearVelocity = vel;
 
-                VehicleModelPatch.ShowHud(Settings.Altitude, tr.position.y, ground, _flying);
+                HudHeight = Settings.Altitude; HudAltitude = tr.position.y; HudSurface = ground; HudFlying = _flying;
 
                 if (Time.time >= _nextLog)
                 {
