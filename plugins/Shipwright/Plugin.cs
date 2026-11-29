@@ -26,12 +26,14 @@ namespace Shipwright
     [BepInPlugin(PluginGuid, "Shipwright", "19.0.0")]
     public sealed class ShipwrightPlugin : BasePlugin
     {
-        internal const string BuildTag = "rider6";
+        internal const string BuildTag = "hud1";
+        internal static bool HudEnabled = true;
 
         public const string PluginGuid = "geenutz.moonsweepers.shipwright";
 
         internal static ManualLogSource L;
         internal static ConfigEntry<bool> FlyEntry;
+        internal static ConfigEntry<bool> HirEntry;
         internal static ConfigEntry<float> AltEntry;
         internal static ConfigEntry<float> TargetEntry;
         internal static ConfigEntry<bool> CleanEntry;
@@ -100,6 +102,8 @@ namespace Shipwright
             _useObj = Config.Bind("Model", "UseObjModel", true,
                 "Try the OBJ body through Moon Framework's AttachModel. Off: the framework rejects this mesh with ArgumentOutOfRangeException.");
             Settings.UseObj = _useObj.Value;
+            HirEntry = Config.Bind("Ride", "Hud", true, "Show the hover readout on screen (height, altitude, surface).");
+            HudEnabled = HirEntry.Value;
             _fly = Config.Bind("Ride", "Fly", false,
                 "OFF: the game drives and steers the vehicle normally and the hover is only visual. ON: the mod takes over vertical and horizontal velocity (experimental, it fights the game's steering).");
             Settings.Fly = _fly.Value;
@@ -942,6 +946,43 @@ namespace Shipwright
         /// pushed the hull into terrain. Returns false to skip the original.
         /// </summary>
         private static float _latestGroundY = float.NegativeInfinity;
+        private static GameObject _hudGo;
+        private static UnityEngine.UI.Text _hudText;
+
+        /// <summary>Screen readout: hover height, absolute altitude and the surface below.</summary>
+        private static void EnsureHud()
+        {
+            if (_hudGo != null) return;
+            _hudGo = new GameObject("ShipwrightHUD");
+            UnityEngine.Object.DontDestroyOnLoad(_hudGo);
+            var canvas = _hudGo.AddComponent(Il2CppType.Of<Canvas>()).TryCast<UnityEngine.Canvas>();
+            if (canvas != null)
+            {
+                canvas.renderMode = UnityEngine.RenderMode.ScreenSpaceOverlay;
+                canvas.sortingOrder = 300;
+            }
+            var tgo = new GameObject("Readout");
+            tgo.transform.SetParent(_hudGo.transform, false);
+            var txt = tgo.AddComponent(Il2CppType.Of<UnityEngine.UI.Text>()).TryCast<UnityEngine.UI.Text>();
+            if (txt == null) return;
+            try
+            {
+                var font = Resources.GetBuiltinResource(Il2CppType.Of<UnityEngine.Font>(), "LegacyRuntime.ttf") as UnityEngine.Font
+                           ?? Resources.GetBuiltinResource(Il2CppType.Of<UnityEngine.Font>(), "Arial.ttf") as UnityEngine.Font;
+                if (font != null) txt.font = font;
+            }
+            catch { }
+            txt.fontSize = 22;
+            txt.color = new Color(0.35f, 1f, 0.95f, 1f);
+            txt.alignment = UnityEngine.TextAnchor.LowerLeft;
+            var rt = txt.rectTransform;
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(0f, 0f);
+            rt.pivot = new Vector2(0f, 0f);
+            rt.anchoredPosition = new Vector2(28f, 200f);
+            rt.sizeDelta = new Vector2(700f, 32f);
+            _hudText = txt;
+        }
         private static float _nextHoverProbeLog;
 
         /// <summary>
@@ -988,6 +1029,12 @@ namespace Shipwright
                 {
                     _nextHoverProbeLog = Time.time + 5f;
                     ShipwrightPlugin.L.LogInfo($"hover: ground={ground:F2} y={y:F2} target={target:F2} set={Settings.Altitude:F2}");
+                    if (ShipwrightPlugin.HudEnabled)
+                    {
+                        EnsureHud();
+                        if (_hudText != null)
+                            _hudText.text = $"HOVERCRAFT   height {Settings.Altitude:F1} m   altitude {y:F1} m   surface {ground:F1} m";
+                    }
                 }
             }
             catch { }
